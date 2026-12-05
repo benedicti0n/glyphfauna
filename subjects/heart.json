@@ -1,0 +1,26 @@
+{
+  "name": "heart",
+  "type": "sequence",
+  "source": "src/heart.gif",
+  "canvas": [
+    736,
+    1104
+  ],
+  "scale": 3.3,
+  "source_center": [
+    273,
+    140
+  ],
+  "center": [
+    0.5,
+    0.48
+  ],
+  "threshold": [
+    0.36,
+    0.56
+  ],
+  "interp": 2,
+  "theme": "rose",
+  "core_gain": 1.25,
+  "core_radius": 95
+}

@@ -1,0 +1,64 @@
+# glyphfauna
+
+Glowing pixel-and-glyph loops, rendered 100% in code. No AI image model, no API.
+Turn any GIF or short video, or a hand-traced outline, into a looping wallpaper-style animation for X/Twitter.
+
+## Setup
+Needs Python 3.10+ and [ffmpeg](https://ffmpeg.org/download.html) on your PATH.
+```
+pip install -r requirements.txt
+```
+
+## GUI
+```
+python gui.py
+```
+It opens in your browser:
+1. Pick **Upload my own** and drop in a GIF/MP4/MOV/WebM, or use the built-in **heart** or **shark**.
+2. Choose a colour theme: `ocean`, `rose`, `ember` or `aurora`.
+3. Adjust size, position and brightness cut-off, then hit **Preview frame**.
+4. **Render loop** gives you an MP4 (best for X: it loops like a GIF and looks sharper) and a GIF.
+
+Tips: the shape looks blobby → raise the *brightness cut-off*. Parts are missing → lower it.
+**New seed** reshuffles the glyphs and tiles without changing the motion.
+Bright subject on a dark background works best.
+
+## Command line
+```
+python render.py subjects/shark.json                    # traced outline, procedural swim
+python render.py subjects/heart.json                    # GIF-driven subject
+python render.py subjects/heart.json --theme ocean      # same heart, blue palette
+python render.py subjects/heart.json --still 40         # just frame 40 as a PNG
+```
+Output goes to `out/`.
+
+## How it's built (render.py)
+1. **Shape.** Either a traced polygon animated in code (tail wave, fin flaps, drift), or the bright area of
+   each frame of a GIF/video, cross-faded for smoother motion.
+2. **Tiles.** A 22 px grid. A cell becomes a tile when the shape covers most of it, so the outline is a
+   staircase of tiles rather than a smooth curve. Tiles are semi-transparent, with a few tinted and faint light seams.
+3. **Glow.** A dim, wide halo built from the stepped tile mask, plus a soft white core cloud in the middle of the body.
+4. **Glyphs.** JetBrains Mono Light runs (0 8 9 S X …), mostly light, some accent-coloured, a few strays.
+   They swap on a loop-safe schedule.
+5. **Finish.** A dark background with a coloured dot grid, soft focus, vignette and light grain.
+
+Every animated value uses whole cycles of the loop, so the last frame flows back into the first.
+
+## Subject files
+GIF/video subject (`subjects/heart.json`):
+```json
+{ "name": "heart", "type": "sequence", "source": "src/heart.gif",
+  "canvas": [736, 1104], "scale": 3.3, "source_center": [273, 140], "center": [0.5, 0.48],
+  "threshold": [0.36, 0.56], "interp": 2, "theme": "rose", "core_radius": 95, "core_gain": 1.25 }
+```
+Leave out `scale`/`source_center` and set `"fill": 0.6` to auto-centre and auto-size the subject.
+
+Traced subject (`subjects/shark.json`): `outline` points on the 736×1104 canvas, a `head`→`tail` axis,
+a `core` point and fin index ranges `[start, end, amplitude_px, phase]`.
+
+## Themes
+Defined in `THEMES` in `render.py`: background, halo, core, tile tints, dot colours and glyph colours.
+Copy one to make your own.
+
+## Font
+JetBrains Mono (SIL Open Font License, see `assets/fonts/OFL.txt`).
