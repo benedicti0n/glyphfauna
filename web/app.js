@@ -2,6 +2,7 @@ import { THEMES, Sequence, Renderer, makeCanvas } from "./engine.js";
 import { parseGIF, decompressFrames } from "./vendor/gifuct.esm.js";
 import { GIFEncoder, quantize, applyPalette } from "./vendor/gifenc.esm.js";
 import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs";
+import { captionFromCanvas } from "./caption.js";
 
 const $ = (id) => document.getElementById(id);
 const MAX_SRC_W = 720;      // source frames are downscaled to this width for speed
@@ -157,6 +158,7 @@ async function preview() {
   const cv = $("view");
   cv.width = img.width; cv.height = img.height;
   cv.getContext("2d").putImageData(img, 0, 0);
+  $("capgo").disabled = false;
   const ms = performance.now() - t0;
   status(`Frame ${i + 1}/${r.count} · ${state.seq.fps} fps · ${Math.round(ms)} ms per frame (full loop ≈ ${Math.round((ms * r.count) / 1000)} s)`);
 }
@@ -275,6 +277,35 @@ drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.ad
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); });
 syncLabels();
+
+// ---------------------------------------------------------------- emoji caption
+const AI_STORE = "glyphfauna.ai.v1";
+try {
+  const ai = JSON.parse(localStorage.getItem(AI_STORE) || "null");
+  if (ai) { $("aiprov").value = ai.provider || "gemini"; $("aikey").value = ai.key || ""; $("aimodel").value = ai.model || ""; }
+  if (!ai || !ai.key) $("capset").open = true;
+} catch {}
+const saveAI = () => { try { localStorage.setItem(AI_STORE, JSON.stringify({ provider: $("aiprov").value, key: $("aikey").value.trim(), model: $("aimodel").value.trim() })); } catch {} };
+for (const id of ["aiprov", "aikey", "aimodel"]) $(id).addEventListener("change", saveAI);
+$("capgo").onclick = async () => {
+  const out = $("capout"), btn = $("capgo");
+  saveAI();
+  btn.disabled = true; out.className = ""; out.textContent = "…";
+  try {
+    const r = await captionFromCanvas($("view"), { provider: $("aiprov").value, key: $("aikey").value.trim(), model: $("aimodel").value.trim() });
+    out.textContent = r.caption; out.className = "has"; out.title = `Click to copy · ${r.model}`;
+    $("capcopy").disabled = false;
+  } catch (e) {
+    out.textContent = "⚠ " + e.message; out.className = "err";
+  } finally { btn.disabled = false; }
+};
+const copyCap = async () => {
+  const t = $("capout").textContent;
+  if (!$("capout").classList.contains("has")) return;
+  try { await navigator.clipboard.writeText(t); $("capcopy").textContent = "Copied ✓"; setTimeout(() => ($("capcopy").textContent = "Copy"), 1200); } catch {}
+};
+$("capcopy").onclick = copyCap;
+$("capout").onclick = copyCap;
 
 // fonts must be ready before glyphs are drawn
 await Promise.all([document.fonts.load('300 16px JBM'), document.fonts.load('400 16px JBM')]);
