@@ -12,12 +12,20 @@ const state = { frames: null, frameMs: 100, name: "glyph", seq: null, renderer: 
 
 // ---------------------------------------------------------------- controls
 const sliders = ["fill", "cx", "cy", "lo", "hi", "interp", "cell", "chars", "detail", "coreR", "coreG", "pos", "gifW"];
+function baseCanvas() {
+  const f = $("aspect").value;
+  if (f === "16:9") return [1280, 720];
+  if (f === "2:3") return [736, 1104];
+  const ar = state.srcAR || 16 / 9;               // original: same ratio as the upload
+  const w = Math.sqrt(1280 * 720 * ar);
+  return [w, w / ar];
+}
 function readOpts(k = 1) {
   const v = (id) => parseFloat($(id).value);
-  const wide = $("aspect").value === "16:9";
-  const base = wide ? [1280, 720] : [736, 1104];
+  const base = baseCanvas();
   return {
-    k, canvas: base.map((n) => Math.round((n * k) / 2) * 2),
+    k, canvas: base.map((n) => Math.max(2, Math.round((n * k) / 2) * 2)),
+    fitSource: $("aspect").value === "orig",
     fill: v("fill"), center: [v("cx"), v("cy")], threshold: [v("lo"), v("hi")],
     interp: v("interp"), cell: v("cell"), charSize: v("chars") <= 5 ? 0 : v("chars"), detail: v("detail"), detailRadius: Math.max(6, v("cell") * 0.6),
     detailContrast: 0.06, coreRadius: v("coreR"), coreGain: v("coreG"),
@@ -46,11 +54,11 @@ document.querySelector('.swatch[data-theme="violet"]').classList.add("on");
 // ---------------------------------------------------------------- remember settings across reloads
 const STORE = "glyphfauna.settings.v1";
 const KEEP = [...sliders, "aspect", "bg", "seed", "res"];
-const DEFAULTS = { theme: "violet" };
+const DEFAULTS = { theme: "violet", v: 2 };
 for (const id of KEEP) DEFAULTS[id] = $(id).value;
 function saveSettings() {
   try {
-    const s = { theme: currentTheme() };
+    const s = { v: 2, theme: currentTheme() };
     for (const id of KEEP) s[id] = $(id).value;
     localStorage.setItem(STORE, JSON.stringify(s));
   } catch {}
@@ -59,7 +67,10 @@ function applySettings(s) {
   for (const id of KEEP) if (s[id] !== undefined && s[id] !== null) $(id).value = s[id];
   if (s.theme && THEMES[s.theme]) document.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x.dataset.theme === s.theme));
 }
-try { const saved = JSON.parse(localStorage.getItem(STORE) || "null"); if (saved) applySettings(saved); } catch {}
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE) || "null");
+  if (saved) { if ((saved.v || 1) < 2) saved.aspect = "orig"; applySettings(saved); }
+} catch {}
 
 // ---------------------------------------------------------------- loading
 function lumFromRGBA(data, w, h) {
@@ -89,6 +100,7 @@ async function loadGIF(file) {
   const gif = parseGIF(await file.arrayBuffer());
   const frames = decompressFrames(gif, true);
   const W = gif.lsd.width, H = gif.lsd.height;
+  state.srcAR = W / H;
   const comp = makeCanvas(W, H), cctx = comp.getContext("2d", { willReadFrequently: true });
   const patch = makeCanvas(W, H), pctx = patch.getContext("2d");
   const out = [];
@@ -115,6 +127,7 @@ async function loadVideo(file) {
   v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
   await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("This browser can't read that video.")); });
   const fps = 20, n = Math.min(MAX_FRAMES, Math.max(1, Math.floor(v.duration * fps)));
+  state.srcAR = v.videoWidth / v.videoHeight;
   const c = makeCanvas(v.videoWidth, v.videoHeight), ctx = c.getContext("2d");
   const out = [];
   for (let i = 0; i < n; i++) {
@@ -135,6 +148,7 @@ async function loadFile(file) {
     const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
     const r = isGif ? await loadGIF(file) : await loadVideo(file);
     state.frames = r.frames; state.frameMs = r.frameMs;
+    updateResNote();
     state.name = file.name.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_").slice(0, 40) || "glyph";
     $("srcinfo").textContent = `${file.name} · ${r.frames.length} frames · ${Math.round(r.frameMs)} ms each`;
     $("drop").classList.add("loaded");
@@ -278,18 +292,27 @@ function progress(f, t) { $("bar").style.width = `${Math.round(f * 100)}%`; stat
 
 for (const id of sliders) $(id).addEventListener("input", () => schedulePreview(id !== "pos" && id !== "gifW"));
 for (const id of ["aspect", "bg"]) $(id).addEventListener("change", () => schedulePreview(true));
+function updateFitUI() {
+  const orig = $("aspect").value === "orig";
+  for (const id of ["fill", "cx", "cy"]) { $(id).disabled = orig; $(id).closest("label").style.opacity = orig ? 0.35 : 1; }
+  $("fithint").style.display = orig ? "block" : "none";
+}
+$("aspect").addEventListener("change", updateFitUI);
 $("res").addEventListener("change", () => { saveSettings(); updateResNote(); });
 function updateResNote() {
-  const k = parseFloat($("res").value) || 1, wide = $("aspect").value === "16:9";
-  const [w, h] = (wide ? [1280, 720] : [736, 1104]).map((n) => Math.round((n * k) / 2) * 2);
-  $("resnote").textContent = `${w}×${h}` + (k > 1 ? ` · renders about ${Math.round(k * k * 10) / 10}× slower than 720p` : "");
+  const k = parseFloat($("res").value) || 1;
+  const [w, h] = baseCanvas().map((n) => Math.max(2, Math.round((n * k) / 2) * 2));
+  const pending = $("aspect").value === "orig" && !state.srcAR;
+  $("resnote").textContent = (pending ? "matches your upload's ratio" : `${w}×${h}`) + (k > 1 ? ` · renders about ${Math.round(k * k * 10) / 10}× slower than 720p` : "");
 }
 $("aspect").addEventListener("change", updateResNote);
 updateResNote();
+updateFitUI();
 $("seed").addEventListener("change", () => schedulePreview(true));
 $("reset").onclick = () => {
   try { localStorage.removeItem(STORE); } catch {}
   applySettings(DEFAULTS);
+  updateFitUI(); updateResNote();
   schedulePreview(true);
 };
 $("dice").onclick = () => { $("seed").value = Math.floor(Math.random() * 99999); schedulePreview(true); };

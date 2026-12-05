@@ -17,6 +17,9 @@ it covers, and the glow takes the colour of the tiles. **Tile size** goes down t
 slider (6–36 px). Far left is *auto*: it follows the tile size but never goes below 12 px, so characters stay
 readable over tiny tiles.
 
+**Format:** *Original ratio* (default) matches whatever you upload, at its own aspect ratio and framing. *16:9* and
+*2:3* fit the subject into a fixed frame with the size and position sliders.
+
 **Output resolution (upscale):** 720p, 1080p, 1440p or 4K. The final render is redrawn at that size (tiles, characters
 and glow scale with it), not stretched, so it stays crisp. The preview stays at 720p for speed. 1080p is the sharpest
 that X shows; 1440p/4K are for wallpaper downloads and take 4–9× longer.

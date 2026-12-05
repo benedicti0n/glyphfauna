@@ -209,11 +209,13 @@ export class Sequence {
     this.interp = opts.interp;
     this.count = frames.length * this.interp;
     const m = measureSubject(frames, opts.threshold[0]);
-    const scale = Math.min((this.W * opts.fill) / m.bw, (this.H * 0.8) / m.bh);
+    // "original" format: the whole source frame fills the canvas exactly, as it was framed
+    const scale = opts.fitSource ? this.W / frames[0].w : Math.min((this.W * opts.fill) / m.bw, (this.H * 0.8) / m.bh);
     this.scale = scale;
     this.dw = frames[0].w * scale; this.dh = frames[0].h * scale;
-    this.ox = this.W * opts.center[0] - m.cx * scale;
-    this.oy = this.H * opts.center[1] - m.cy * scale;
+    this.ox = opts.fitSource ? 0 : this.W * opts.center[0] - m.cx * scale;
+    this.oy = opts.fitSource ? 0 : this.H * opts.center[1] - m.cy * scale;
+    if (opts.fitSource) { this.dw = this.W; this.dh = this.H; }
     this.fps = Math.round((1000 / frameMs) * this.interp * 100) / 100;
     const { w, h } = frames[0];
     this.srcCanvas = makeCanvas(w, h);
