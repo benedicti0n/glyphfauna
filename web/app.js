@@ -38,6 +38,24 @@ for (const [name, th] of Object.entries(THEMES)) {
 const currentTheme = () => document.querySelector(".swatch.on")?.dataset.theme || "violet";
 document.querySelector('.swatch[data-theme="violet"]').classList.add("on");
 
+// ---------------------------------------------------------------- remember settings across reloads
+const STORE = "glyphfauna.settings.v1";
+const KEEP = [...sliders, "aspect", "bg", "seed"];
+const DEFAULTS = { theme: "violet" };
+for (const id of KEEP) DEFAULTS[id] = $(id).value;
+function saveSettings() {
+  try {
+    const s = { theme: currentTheme() };
+    for (const id of KEEP) s[id] = $(id).value;
+    localStorage.setItem(STORE, JSON.stringify(s));
+  } catch {}
+}
+function applySettings(s) {
+  for (const id of KEEP) if (s[id] !== undefined && s[id] !== null) $(id).value = s[id];
+  if (s.theme && THEMES[s.theme]) document.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x.dataset.theme === s.theme));
+}
+try { const saved = JSON.parse(localStorage.getItem(STORE) || "null"); if (saved) applySettings(saved); } catch {}
+
 // ---------------------------------------------------------------- loading
 function lumFromRGBA(data, w, h) {
   const L = new Float32Array(w * h);
@@ -119,6 +137,7 @@ let previewTimer = null, needRebuild = true;
 function schedulePreview(rebuild) {
   if (rebuild) needRebuild = true;
   syncLabels();
+  saveSettings();
   clearTimeout(previewTimer);
   previewTimer = setTimeout(preview, 180);
 }
@@ -243,6 +262,11 @@ function progress(f, t) { $("bar").style.width = `${Math.round(f * 100)}%`; stat
 for (const id of sliders) $(id).addEventListener("input", () => schedulePreview(id !== "pos" && id !== "gifW"));
 for (const id of ["aspect", "bg"]) $(id).addEventListener("change", () => schedulePreview(true));
 $("seed").addEventListener("change", () => schedulePreview(true));
+$("reset").onclick = () => {
+  try { localStorage.removeItem(STORE); } catch {}
+  applySettings(DEFAULTS);
+  schedulePreview(true);
+};
 $("dice").onclick = () => { $("seed").value = Math.floor(Math.random() * 99999); schedulePreview(true); };
 $("render").onclick = renderLoop;
 $("file").addEventListener("change", (e) => loadFile(e.target.files[0]));
