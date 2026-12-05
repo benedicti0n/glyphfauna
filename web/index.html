@@ -51,7 +51,7 @@
   a.dl:hover { border-color: var(--acc); }
   .cap { background: var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
   .caprow { display:flex; gap:10px; align-items:center; }
-  #capout { flex:1; min-height:38px; display:flex; align-items:center; padding:0 12px; font-size:26px; letter-spacing:.08em; border:1px dashed #2a2a3a; border-radius:8px; cursor:pointer; color:var(--dim); overflow-x:auto; white-space:nowrap; }
+  #capout { flex:1; min-height:38px; display:flex; align-items:center; padding:0 12px; font-size:22px; letter-spacing:.02em; font-family: system-ui, 'Segoe UI Symbol', 'Noto Sans', sans-serif; border:1px dashed #2a2a3a; border-radius:8px; cursor:pointer; color:var(--dim); overflow-x:auto; white-space:nowrap; }
   #capout.has { border-style:solid; color:var(--text); }
   #capout.err { font-size:12px; letter-spacing:0; color:#ff9a9a; white-space:normal; }
   .row3 { display:grid; grid-template-columns: 140px 1fr 1fr; gap:10px; }
@@ -128,7 +128,7 @@
     <div id="status">Loading…</div>
     <div class="cap">
       <div class="caprow">
-        <button class="ghost" id="capgo" disabled>✨ Emoji caption</button>
+        <button class="ghost" id="capgo" disabled>(◕‿◕) Caption</button>
         <div id="capout" title="Click to copy"></div>
         <button class="ghost" id="capcopy" disabled>Copy</button>
       </div>

@@ -12,9 +12,9 @@ Framework Preset **Other** → Deploy. No build step.
 
 **Run locally:** `cd web && python -m http.server 8000`, then open http://localhost:8000.
 
-**Emoji caption:** open *CAPTION AI · KEY*, pick Gemini or OpenRouter, paste your API key, then hit
-**✨ Emoji caption**. It sends the current preview frame to the model and returns a one-line,
-emoji-only caption (anything that isn't an emoji is filtered out). Leave *Model* empty to auto-pick the newest
+**Emoticon caption:** open *CAPTION AI · KEY*, pick Gemini or OpenRouter, paste your API key, then hit
+**(◕‿◕) Caption**. It sends the current preview frame to the model and returns a one-line caption made only of
+emoticons / kaomoji like `^_^ (╯°□°)╯ ʕ•ᴥ•ʔ` (emoji pictures, words and hashtags are filtered out). Leave *Model* empty to auto-pick the newest
 Flash model. The key is stored only in your browser and sent only to the provider you choose.
 
 MP4 export uses WebCodecs (Chrome, Edge, recent Safari). Browsers without it still get the GIF.

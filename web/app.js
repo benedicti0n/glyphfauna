@@ -278,7 +278,7 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); });
 syncLabels();
 
-// ---------------------------------------------------------------- emoji caption
+// ---------------------------------------------------------------- emoticon caption
 const AI_STORE = "glyphfauna.ai.v1";
 try {
   const ai = JSON.parse(localStorage.getItem(AI_STORE) || "null");
