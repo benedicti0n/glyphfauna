@@ -3,13 +3,25 @@
 Glowing pixel-and-glyph loops, rendered 100% in code. No AI image model, no API.
 Turn any GIF or short video, or a hand-traced outline, into a looping wallpaper-style animation for X/Twitter.
 
-## Setup
+## Web app (no install)
+`web/` is the same renderer ported to JavaScript. It runs entirely in the browser, so nothing is uploaded
+and there's no server to pay for. Drop in a GIF or short video, adjust, render, and download the MP4 + GIF.
+
+**Deploy on Vercel:** New Project → import this repo → set **Root Directory** to `web` →
+Framework Preset **Other** → Deploy. No build step.
+
+**Run locally:** `cd web && python -m http.server 8000`, then open http://localhost:8000.
+
+MP4 export uses WebCodecs (Chrome, Edge, recent Safari). Browsers without it still get the GIF.
+
+## Python version
+### Setup
 Needs Python 3.10+ and [ffmpeg](https://ffmpeg.org/download.html) on your PATH.
 ```
 pip install -r requirements.txt
 ```
 
-## GUI
+### GUI
 ```
 python gui.py
 ```
@@ -24,7 +36,7 @@ Tips: the shape looks blobby → raise the *brightness cut-off*. Parts are missi
 **New seed** reshuffles the glyphs and tiles without changing the motion.
 Bright subject on a dark background works best.
 
-## Command line
+### Command line
 ```
 python render.py subjects/shark.json                    # traced outline, procedural swim
 python render.py subjects/heart.json                    # GIF-driven subject
@@ -70,3 +82,6 @@ Copy one to make your own.
 
 ## Font
 JetBrains Mono (SIL Open Font License, see `assets/fonts/OFL.txt`).
+
+## Branding
+`python brand.py` renders the X profile pictures (400×400) and banners (1500×500) into `out/brand/`.
