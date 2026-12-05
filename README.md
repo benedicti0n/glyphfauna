@@ -7,9 +7,10 @@ Turn any GIF or short video, or a hand-traced outline, into a looping wallpaper-
 `web/` is the same renderer ported to JavaScript. It runs entirely in the browser, so nothing is uploaded
 and there's no server to pay for. Drop in a GIF or short video, adjust, render, and download the MP4 + GIF.
 
-**Speed:** the final render runs on several CPU cores at once (up to 8 Web Workers, one frame each), with output
-identical to a single-core render. On Vercel the workers share one copy of the frames (via the COOP/COEP headers in
-`web/vercel.json`); elsewhere each worker gets its own copy and the count is capped to keep memory reasonable.
+**Speed:** rendering runs on the GPU (WebGL2, `web/gpu.js`): every pass is a shader, large glows are blurred at reduced
+resolution, characters come from a pre-drawn atlas, and frames go straight from the GPU into the encoder. Output matches
+the CPU renderer to within ~1/255 per pixel. Browsers without WebGL2 fall back to the CPU renderer, which uses several cores
+via Web Workers. Add `?cpu` to the URL to force the CPU path.
 
 **Deploy on Vercel:** New Project → import this repo → set **Root Directory** to `web` →
 Framework Preset **Other** → Deploy. No build step.

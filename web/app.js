@@ -3,6 +3,10 @@ import { parseGIF, decompressFrames } from "./vendor/gifuct.esm.js";
 import { GIFEncoder, quantize, applyPalette } from "./vendor/gifenc.esm.js";
 import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs";
 import { captionFromCanvas } from "./caption.js";
+import { GPURenderer, gpuSupported } from "./gpu.js";
+
+// GPU (WebGL2) renderer when available; "?cpu" in the URL forces the CPU renderer
+const USE_GPU = !/[?&]cpu\b/.test(location.search) && gpuSupported();
 
 const $ = (id) => document.getElementById(id);
 const MAX_SRC_W = 720;      // source frames are downscaled to this width for speed
@@ -170,7 +174,14 @@ function schedulePreview(rebuild) {
 function rebuild(k = 1) {
   const o = readOpts(k);
   state.seq = new Sequence(state.frames, state.frameMs, o);
-  state.renderer = new Renderer(state.seq, currentTheme(), parseInt($("seed").value) || 1, o);
+  if (state.renderer && state.renderer.dispose) state.renderer.dispose();
+  const seed = parseInt($("seed").value) || 1;
+  state.renderer = null;
+  if (USE_GPU) {
+    try { state.renderer = new GPURenderer(state.seq, currentTheme(), seed, o); }
+    catch (e) { console.warn("GPU renderer failed, using CPU:", e); }
+  }
+  if (!state.renderer) state.renderer = new Renderer(state.seq, currentTheme(), seed, o);
   needRebuild = false;
 }
 async function preview() {
@@ -181,12 +192,13 @@ async function preview() {
   const t0 = performance.now();
   const img = r.frame(i);
   const cv = $("view");
-  cv.width = img.width; cv.height = img.height;
-  cv.getContext("2d").putImageData(img, 0, 0);
+  cv.width = r.W; cv.height = r.H;
+  if (img instanceof ImageData) cv.getContext("2d").putImageData(img, 0, 0);
+  else cv.getContext("2d").drawImage(img, 0, 0);
   $("capgo").disabled = false;
   const ms = performance.now() - t0;
   const k = parseFloat($("res").value) || 1;
-  status(`Preview frame ${i + 1}/${r.count} · ${state.seq.fps} fps · ${Math.round(ms)} ms per frame · full loop at this resolution ≈ ${Math.round((ms * r.count * k * k) / 1000)} s`);
+  status(`Preview frame ${i + 1}/${r.count} · ${state.seq.fps} fps · ${Math.round(ms)} ms per frame${r.gpu ? " (GPU)" : ""} · full loop at this resolution ≈ ${Math.round((ms * r.count * k * k) / 1000)} s`);
 }
 
 // ---------------------------------------------------------------- export
@@ -297,23 +309,33 @@ async function renderLoop() {
     const t0 = performance.now();
     let cores = 1;
     const onFrame = async (i, img, c) => {
-      fctx.putImageData(img, 0, 0);
-      vctx.putImageData(img, 0, 0);
+      // img is ImageData (CPU renderers) or a canvas (GPU renderer)
+      let srcCanvas = full;
+      if (img instanceof ImageData) fctx.putImageData(img, 0, 0); else srcCanvas = img;
+      vctx.drawImage(srcCanvas, 0, 0);
       if (enc) {
-        const vf = new VideoFrame(full, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        const vf = new VideoFrame(srcCanvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
         enc.encode(vf, { keyFrame: i % 48 === 0 });
         vf.close();
         while (enc.encodeQueueSize > 4) await new Promise((res) => setTimeout(res, 5));
       }
       gctx.imageSmoothingQuality = "high";
-      gctx.drawImage(full, 0, 0, gw, gh);
+      gctx.drawImage(srcCanvas, 0, 0, gw, gh);
       gifFrames.push(gctx.getImageData(0, 0, gw, gh).data);
       const el = (performance.now() - t0) / 1000, eta = (el / (i + 1)) * (N - i - 1);
-      progress((i + 1) / N, `Rendering frame ${i + 1}/${N} · ${c > 1 ? `${c} cores · ` : ""}${Math.round(eta)} s left`);
+      progress((i + 1) / N, `Rendering frame ${i + 1}/${N} · ${c === "gpu" ? "GPU · " : c > 1 ? `${c} cores · ` : ""}${Math.round(eta)} s left`);
     };
     // workers only pay off with 3+ cores (one stays free for encoding and the page)
-    const parallelOK = typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined" && (navigator.hardwareConcurrency || 4) >= 3;
+    const parallelOK = !r.gpu && typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined" && (navigator.hardwareConcurrency || 4) >= 3;
     let done = false;
+    if (r.gpu) {
+      cores = "gpu";
+      for (let i = 0; i < N; i++) {
+        await onFrame(i, r.frame(i), "gpu");
+        if (i % 2 === 1) await new Promise((res) => setTimeout(res, 0));   // let the page repaint
+      }
+      done = true;
+    }
     if (parallelOK) {
       try { cores = await renderParallel(state.seq.o ? { ...state.seq.o, fixed: state.seq.placement() } : null, theme, parseInt(seed) || 1, N, onFrame); done = true; }
       catch (err) {
@@ -323,8 +345,9 @@ async function renderLoop() {
     }
     if (!done) {
       cores = 1;
+      const cpu = r.gpu ? new Renderer(state.seq, theme, parseInt(seed) || 1, state.seq.o) : r;
       for (let i = 0; i < N; i++) {
-        await onFrame(i, r.frame(i), 1);
+        await onFrame(i, cpu.frame(i), 1);
         await new Promise((res) => setTimeout(res, 0));
       }
     }
@@ -367,7 +390,7 @@ function showResults(files, secs, hasMp4, cores = 1) {
     a.textContent = `⬇ ${f.name} · ${mb.toFixed(1)} MB` + (f.name.endsWith(".gif") && mb > 15 ? "  (over X's 15 MB GIF limit: lower GIF width)" : "");
     box.appendChild(a);
   }
-  status(`Done in ${Math.round(secs)} s${cores > 1 ? ` on ${cores} cores` : ""}.` + (hasMp4 ? " Post the MP4 on X: it loops like a GIF and looks sharper." : " This browser can't encode MP4 (try Chrome or Edge), so you got the GIF only."));
+  status(`Done in ${Math.round(secs)} s${cores === "gpu" ? " on the GPU" : cores > 1 ? ` on ${cores} cores` : ""}.` + (hasMp4 ? " Post the MP4 on X: it loops like a GIF and looks sharper." : " This browser can't encode MP4 (try Chrome or Edge), so you got the GIF only."));
 }
 
 // ---------------------------------------------------------------- ui helpers
