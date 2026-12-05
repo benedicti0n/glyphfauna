@@ -466,42 +466,44 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
     }
   }
 
-  // glyphs (drawn with canvas text, then composited); below 8px tiles there's no room for legible characters
-  if (CELL >= 8) {
+  // glyphs (drawn with canvas text, then composited) on their own grid, never smaller than 12px,
+  // so characters stay readable even when the tiles are tiny
+  const GL = lay.g || lay, GC = lay.gcell || CELL, GCHAR_W = GC / 2;
+  {
   const tctx = textCanvas.getContext("2d", { willReadFrequently: true });
   tctx.clearRect(0, 0, W, H);
   tctx.textBaseline = "top";
-  const fs = Math.round((18 * CELL) / 22);
+  const fs = Math.round((18 * GC) / 22);
   const fontL = `300 ${fs}px JBM`, fontR = `400 ${fs}px JBM`;
-  const Gc = th.glyphs, cw_ = Math.floor(CHAR_W);
-  for (let r = 0; r < lay.gh; r++) {
-    const y0 = GRID_OY + r * CELL;
-    if (y0 + CELL > H) continue;
-    for (let c = 0; c < lay.cw; c++) {
-      const x0 = Math.floor(GRID_OX - CELL + c * CHAR_W);
-      if (x0 < 0 || x0 + CHAR_W > W) continue;
-      const cy_ = y0 + Math.floor(CELL / 2), cx_ = x0 + Math.floor(cw_ / 2);
+  const Gc = th.glyphs, cw_ = Math.floor(GCHAR_W);
+  for (let r = 0; r < GL.gh; r++) {
+    const y0 = GRID_OY + r * GC;
+    if (y0 + GC > H) continue;
+    for (let c = 0; c < GL.cw; c++) {
+      const x0 = Math.floor(GRID_OX - GC + c * GCHAR_W);
+      if (x0 < 0 || x0 + GCHAR_W > W) continue;
+      const cy_ = y0 + Math.floor(GC / 2), cx_ = x0 + Math.floor(cw_ / 2);
       let s = 0, cnt = 0;
-      for (let y = y0; y < y0 + CELL; y++) for (let x = x0; x < x0 + cw_; x++) { s += M[y * W + x]; cnt++; }
+      for (let y = y0; y < y0 + GC; y++) for (let x = x0; x < x0 + cw_; x++) { s += M[y * W + x]; cnt++; }
       const cov = s / cnt;
-      const inside = cov > 0.4 && lay.on[r][c];
+      const inside = cov > 0.4 && GL.on[r][c];
       let stray = false;
-      if (!inside && cov < 0.4 && lay.stray[r][c] < 0.045) {
+      if (!inside && cov < 0.4 && GL.stray[r][c] < 0.045) {
         let mx = 0;
-        const ya = Math.max(0, y0 - 18), yb = Math.min(H, y0 + CELL + 18), xa = Math.max(0, x0 - 18), xb = Math.min(W, x0 + cw_ + 18);
+        const ya = Math.max(0, y0 - 18), yb = Math.min(H, y0 + GC + 18), xa = Math.max(0, x0 - 18), xb = Math.min(W, x0 + cw_ + 18);
         for (let y = ya; y < yb; y += 2) for (let x = xa; x < xb; x += 2) if (Ms[y * W + x] > mx) mx = Ms[y * W + x];
         stray = mx > 0.3;
       }
-      if (!(inside || stray) || !lay.visible(r, c, t)) continue;
-      const ch = lay.glyph(r, c, t), gc = lay.gcol[r][c];
-      let a = lay.galpha[r][c], col = Gc[gc];
+      if (!(inside || stray) || !GL.visible(r, c, t)) continue;
+      const ch = GL.glyph(r, c, t), gc = GL.gcol[r][c];
+      let a = GL.galpha[r][c], col = Gc[gc];
       const pc = cy_ * W + cx_;
-      if (stray) { col = lay.stray[r][c] < 0.06 ? Gc[1] : Gc[0]; a *= 0.55; }
+      if (stray) { col = GL.stray[r][c] < 0.06 ? Gc[1] : Gc[0]; a *= 0.55; }
       else if (Dt[pc] > 0.5) col = (gc === 1 || gc === 3) ? Gc[1] : Gc[0].map((v) => v * 0.8);
       else if (Math.min(1, core[pc]) > 0.85 && (gc === 0 || gc === 3)) col = th.hot_glyph;
       tctx.font = gc === 3 ? fontR : fontL;
       tctx.fillStyle = `rgba(${Math.round(col[0] * 255)},${Math.round(col[1] * 255)},${Math.round(col[2] * 255)},${a.toFixed(3)})`;
-      tctx.fillText(ch, x0 + 0.5, y0 + CELL * 0.09);
+      tctx.fillText(ch, x0 + 0.5, y0 + GC * 0.09);
     }
   }
   const td = tctx.getImageData(0, 0, W, H).data;
@@ -559,6 +561,9 @@ export class Renderer {
     this.th = themeName === "original" ? originalTheme(seq.avg || [1, 1, 1]) : THEMES[themeName];
     this.W = seq.W; this.H = seq.H; this.cell = opts.cell;
     this.lay = new Layout(this.W, this.H, this.cell, seed);
+    const gcell = Math.max(this.cell, 12);
+    this.lay.gcell = gcell;
+    this.lay.g = gcell === this.cell ? this.lay : new Layout(this.W, this.H, gcell, seed + 1);
     this.text = makeCanvas(this.W, this.H);
   }
   get count() { return this.seq.count; }
