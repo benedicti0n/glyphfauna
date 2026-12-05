@@ -143,7 +143,54 @@ async function loadVideo(file) {
     status(`Reading video… ${i + 1}/${n}`);
   }
   URL.revokeObjectURL(url);
-  return { frames: out, frameMs: 1000 / fps };
+  // soundtrack: decode the same stretch of time we turned into frames
+  let audio = null;
+  try {
+    status("Reading audio…");
+    const ab = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await file.arrayBuffer());
+    if (ab && ab.length && hasSound(ab)) audio = { buffer: ab, seconds: n / fps };
+  } catch (e) { console.info("no usable audio track:", e && e.message); }
+  return { frames: out, frameMs: 1000 / fps, audio };
+}
+
+function hasSound(ab) {
+  for (let ch = 0; ch < ab.numberOfChannels; ch++) {
+    const d = ab.getChannelData(ch);
+    for (let i = 0; i < d.length; i += 64) if (Math.abs(d[i]) > 1e-4) return true;
+  }
+  return false;
+}
+
+/** Pick an audio encoder config: AAC first (what X expects), Opus as a fallback. */
+async function pickAudio(sampleRate, numberOfChannels) {
+  if (typeof AudioEncoder === "undefined") return null;
+  for (const [codec, mux] of [["mp4a.40.2", "aac"], ["opus", "opus"]]) {
+    const cfg = { codec, sampleRate, numberOfChannels, bitrate: 160_000 };
+    try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch {}
+  }
+  return null;
+}
+
+/** Encode the first `seconds` of an AudioBuffer into the muxer. */
+async function encodeAudio(muxer, pick, ab, seconds) {
+  const sr = ab.sampleRate, chs = pick.cfg.numberOfChannels;
+  const total = Math.min(ab.length, Math.round(seconds * sr));
+  let failed = null;
+  const enc = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: (e) => (failed = e) });
+  enc.configure(pick.cfg);
+  const block = 4096;
+  for (let off = 0; off < total; off += block) {
+    const len = Math.min(block, total - off);
+    const planes = new Float32Array(len * chs);
+    for (let c = 0; c < chs; c++) planes.set(ab.getChannelData(Math.min(c, ab.numberOfChannels - 1)).subarray(off, off + len), c * len);
+    const data = new AudioData({ format: "f32-planar", sampleRate: sr, numberOfFrames: len, numberOfChannels: chs, timestamp: Math.round((off / sr) * 1e6), data: planes });
+    enc.encode(data);
+    data.close();
+    if (enc.encodeQueueSize > 16) await new Promise((res) => setTimeout(res, 0));
+  }
+  await enc.flush();
+  enc.close();
+  if (failed) throw failed;
 }
 
 async function loadFile(file) {
@@ -152,10 +199,11 @@ async function loadFile(file) {
   try {
     const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
     const r = isGif ? await loadGIF(file) : await loadVideo(file);
-    state.frames = r.frames; state.frameMs = r.frameMs;
+    state.frames = r.frames; state.frameMs = r.frameMs; state.audio = r.audio || null;
     updateResNote();
     state.name = file.name.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_").slice(0, 40) || "glyph";
-    $("srcinfo").textContent = `${file.name} · ${r.frames.length} frames · ${Math.round(r.frameMs)} ms each`;
+    $("srcinfo").textContent = `${file.name} · ${r.frames.length} frames · ${Math.round(r.frameMs)} ms each` + (state.audio ? " · 🔊 audio" : "");
+    $("keepAudioRow").style.display = state.audio ? "flex" : "none";
     $("drop").classList.add("loaded");
     $("render").disabled = false;
     schedulePreview(true);
@@ -294,8 +342,18 @@ async function renderLoop() {
     // MP4 (WebCodecs)
     const cfg = await pickCodec(W, H, fps);
     let muxer = null, enc = null;
+    let apick = null, audioNote = "";
+    const wantAudio = state.audio && $("keepAudio").checked;
+    if (cfg && wantAudio) {
+      apick = await pickAudio(state.audio.buffer.sampleRate, Math.min(2, state.audio.buffer.numberOfChannels));
+      if (!apick) audioNote = " (this browser can't encode audio, so the MP4 is silent)";
+      else if (apick.mux === "opus") audioNote = " (audio saved as Opus: X may reject it; Chrome or Edge on Mac/Windows gives AAC)";
+    }
     if (cfg) {
-      muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H }, fastStart: "in-memory" });
+      muxer = new Muxer({
+        target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H }, fastStart: "in-memory",
+        ...(apick ? { audio: { codec: apick.mux, sampleRate: state.audio.buffer.sampleRate, numberOfChannels: apick.cfg.numberOfChannels } } : {}),
+      });
       enc = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: (e) => console.error(e) });
       enc.configure(cfg);
     }
@@ -353,7 +411,13 @@ async function renderLoop() {
     }
     const out = [];
     if (enc) {
-      await enc.flush(); muxer.finalize();
+      await enc.flush();
+      if (apick) {
+        progress(1, "Adding audio…");
+        try { await encodeAudio(muxer, apick, state.audio.buffer, N / fps); }
+        catch (e) { console.warn("audio encode failed:", e); audioNote = " (audio couldn't be encoded, so the MP4 is silent)"; }
+      }
+      muxer.finalize();
       out.push({ name: `${base}.mp4`, blob: new Blob([muxer.target.buffer], { type: "video/mp4" }) });
     }
     progress(1, "Encoding GIF…");
@@ -369,12 +433,12 @@ async function renderLoop() {
     gifFrames.forEach((px, i) => gif.writeFrame(applyPalette(px, palette), gw, gh, i === 0 ? { palette, delay, repeat: 0 } : { palette, delay }));
     gif.finish();
     out.push({ name: `${base}.gif`, blob: new Blob([gif.bytes()], { type: "image/gif" }) });
-    showResults(out, (performance.now() - t0) / 1000, !!enc, cores);
+    showResults(out, (performance.now() - t0) / 1000, !!enc, cores, apick && !audioNote.includes("silent") ? (apick.mux === "aac" ? " With audio." : "") + audioNote : audioNote);
   } catch (e) { status("⚠ " + e.message); console.error(e); }
   finally { state.busy = false; $("render").disabled = false; }
 }
 
-function showResults(files, secs, hasMp4, cores = 1) {
+function showResults(files, secs, hasMp4, cores = 1, audioNote = "") {
   const box = $("results");
   box.innerHTML = "";
   for (const f of files) {
@@ -390,7 +454,7 @@ function showResults(files, secs, hasMp4, cores = 1) {
     a.textContent = `⬇ ${f.name} · ${mb.toFixed(1)} MB` + (f.name.endsWith(".gif") && mb > 15 ? "  (over X's 15 MB GIF limit: lower GIF width)" : "");
     box.appendChild(a);
   }
-  status(`Done in ${Math.round(secs)} s${cores === "gpu" ? " on the GPU" : cores > 1 ? ` on ${cores} cores` : ""}.` + (hasMp4 ? " Post the MP4 on X: it loops like a GIF and looks sharper." : " This browser can't encode MP4 (try Chrome or Edge), so you got the GIF only."));
+  status(`Done in ${Math.round(secs)} s${cores === "gpu" ? " on the GPU" : cores > 1 ? ` on ${cores} cores` : ""}.` + (hasMp4 ? " Post the MP4 on X: it loops like a GIF and looks sharper." : " This browser can't encode MP4 (try Chrome or Edge), so you got the GIF only.") + audioNote);
 }
 
 // ---------------------------------------------------------------- ui helpers
