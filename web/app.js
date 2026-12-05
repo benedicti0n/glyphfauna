@@ -12,11 +12,12 @@ const state = { frames: null, frameMs: 100, name: "glyph", seq: null, renderer: 
 
 // ---------------------------------------------------------------- controls
 const sliders = ["fill", "cx", "cy", "lo", "hi", "interp", "cell", "chars", "detail", "coreR", "coreG", "pos", "gifW"];
-function readOpts() {
+function readOpts(k = 1) {
   const v = (id) => parseFloat($(id).value);
   const wide = $("aspect").value === "16:9";
+  const base = wide ? [1280, 720] : [736, 1104];
   return {
-    canvas: wide ? [1280, 720] : [736, 1104],
+    k, canvas: base.map((n) => Math.round((n * k) / 2) * 2),
     fill: v("fill"), center: [v("cx"), v("cy")], threshold: [v("lo"), v("hi")],
     interp: v("interp"), cell: v("cell"), charSize: v("chars") <= 5 ? 0 : v("chars"), detail: v("detail"), detailRadius: Math.max(6, v("cell") * 0.6),
     detailContrast: 0.06, coreRadius: v("coreR"), coreGain: v("coreG"),
@@ -44,7 +45,7 @@ document.querySelector('.swatch[data-theme="violet"]').classList.add("on");
 
 // ---------------------------------------------------------------- remember settings across reloads
 const STORE = "glyphfauna.settings.v1";
-const KEEP = [...sliders, "aspect", "bg", "seed"];
+const KEEP = [...sliders, "aspect", "bg", "seed", "res"];
 const DEFAULTS = { theme: "violet" };
 for (const id of KEEP) DEFAULTS[id] = $(id).value;
 function saveSettings() {
@@ -151,8 +152,8 @@ function schedulePreview(rebuild) {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(preview, 180);
 }
-function rebuild() {
-  const o = readOpts();
+function rebuild(k = 1) {
+  const o = readOpts(k);
   state.seq = new Sequence(state.frames, state.frameMs, o);
   state.renderer = new Renderer(state.seq, currentTheme(), parseInt($("seed").value) || 1, o);
   needRebuild = false;
@@ -169,14 +170,17 @@ async function preview() {
   cv.getContext("2d").putImageData(img, 0, 0);
   $("capgo").disabled = false;
   const ms = performance.now() - t0;
-  status(`Frame ${i + 1}/${r.count} · ${state.seq.fps} fps · ${Math.round(ms)} ms per frame (full loop ≈ ${Math.round((ms * r.count) / 1000)} s)`);
+  const k = parseFloat($("res").value) || 1;
+  status(`Preview frame ${i + 1}/${r.count} · ${state.seq.fps} fps · ${Math.round(ms)} ms per frame · full loop at this resolution ≈ ${Math.round((ms * r.count * k * k) / 1000)} s`);
 }
 
 // ---------------------------------------------------------------- export
 async function pickCodec(W, H, fps) {
   if (typeof VideoEncoder === "undefined") return null;
-  for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42001f"]) {
-    const cfg = { codec, width: W, height: H, bitrate: 8_000_000, framerate: fps };
+  const big = W * H > 1920 * 1088;
+  const bitrate = Math.round(8_000_000 * Math.max(1, (W * H) / (1280 * 720)) ** 0.75);
+  for (const codec of big ? ["avc1.640033", "avc1.640032", "avc1.4d0033"] : ["avc1.640028", "avc1.4d0028", "avc1.42001f"]) {
+    const cfg = { codec, width: W, height: H, bitrate, framerate: fps };
     try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch {}
   }
   return null;
@@ -186,7 +190,9 @@ async function renderLoop() {
   if (!state.frames || state.busy) return;
   state.busy = true; $("render").disabled = true;
   try {
-    rebuild();
+    const k = parseFloat($("res").value) || 1;
+    rebuild(k);
+    needRebuild = true;   // the next preview goes back to fast 720p
     const r = state.renderer, N = r.count, W = r.W, H = r.H, fps = state.seq.fps;
     const theme = currentTheme(), seed = $("seed").value;
     const base = `${state.name}_${theme}_s${seed}`;
@@ -272,6 +278,14 @@ function progress(f, t) { $("bar").style.width = `${Math.round(f * 100)}%`; stat
 
 for (const id of sliders) $(id).addEventListener("input", () => schedulePreview(id !== "pos" && id !== "gifW"));
 for (const id of ["aspect", "bg"]) $(id).addEventListener("change", () => schedulePreview(true));
+$("res").addEventListener("change", () => { saveSettings(); updateResNote(); });
+function updateResNote() {
+  const k = parseFloat($("res").value) || 1, wide = $("aspect").value === "16:9";
+  const [w, h] = (wide ? [1280, 720] : [736, 1104]).map((n) => Math.round((n * k) / 2) * 2);
+  $("resnote").textContent = `${w}×${h}` + (k > 1 ? ` · renders about ${Math.round(k * k * 10) / 10}× slower than 720p` : "");
+}
+$("aspect").addEventListener("change", updateResNote);
+updateResNote();
 $("seed").addEventListener("change", () => schedulePreview(true));
 $("reset").onclick = () => {
   try { localStorage.removeItem(STORE); } catch {}

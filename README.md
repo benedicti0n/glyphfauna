@@ -17,6 +17,10 @@ it covers, and the glow takes the colour of the tiles. **Tile size** goes down t
 slider (6–36 px). Far left is *auto*: it follows the tile size but never goes below 12 px, so characters stay
 readable over tiny tiles.
 
+**Output resolution (upscale):** 720p, 1080p, 1440p or 4K. The final render is redrawn at that size (tiles, characters
+and glow scale with it), not stretched, so it stays crisp. The preview stays at 720p for speed. 1080p is the sharpest
+that X shows; 1440p/4K are for wallpaper downloads and take 4–9× longer.
+
 **Emoticon caption:** open *CAPTION AI · KEY*, pick Gemini or OpenRouter, paste your API key, then hit
 **(◕‿◕) Caption**. It sends the current preview frame to the model and returns a one-line caption made only of
 emoticons / kaomoji like `^_^ (╯°□°)╯ ʕ•ᴥ•ʔ` (emoji pictures, words and hashtags are filtered out). Leave *Model* empty to auto-pick the newest

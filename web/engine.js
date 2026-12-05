@@ -251,11 +251,12 @@ export class Sequence {
       M[p] = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
     }
     // heat: brightness, faded with distance from the shape's centre
-    const Lb = gauss(L, W, H, 6);
+    const K = o.k || 1;
+    const Lb = gauss(L, W, H, 6 * K);
     let sm = 0, sx = 0, sy = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const m = M[y * W + x]; sm += m; sx += m * x; sy += m * y; }
     const heat = new Float32Array(N);
-    const cx = sm ? sx / sm : W / 2, cy = sm ? sy / sm : H / 2, r2 = o.coreRadius * o.coreRadius;
+    const cx = sm ? sx / sm : W / 2, cy = sm ? sy / sm : H / 2, r2 = (o.coreRadius * K) ** 2;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const p = y * W + x;
       const hv = Math.pow(Math.min(1, Math.max(0, (Lb[p] - lo) / (1 - lo))), 1.2);
@@ -263,7 +264,7 @@ export class Sequence {
     }
     let detail = null;
     if (o.detail > 0) {
-      const a1 = gauss(L, W, H, 1.0), a2 = gauss(L, W, H, o.detailRadius);
+      const a1 = gauss(L, W, H, 1.0 * K), a2 = gauss(L, W, H, o.detailRadius * K);
       detail = new Float32Array(N);
       for (let p = 0; p < N; p++) {
         const hp = a1[p] - a2[p];
@@ -349,7 +350,8 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
   const N = W * H, ph = 2 * Math.PI * t;
   const black = opts.black, coreGain = opts.coreGain, detailGain = opts.detail;
   const CHAR_W = CELL / 2;
-  const Ms = gauss(M, W, H, 2.0);
+  const K = opts.k || 1;
+  const Ms = gauss(M, W, H, 2.0 * K);
   const R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
 
   // background
@@ -413,7 +415,7 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
   // core cloud + halo from the stepped mask
   const coreSrc = new Float32Array(N);
   for (let p = 0; p < N; p++) coreSrc[p] = Tm[p] * heat[p] * (1 - 0.85 * Dt[p]);
-  const core = gauss(coreSrc, W, H, 15);
+  const core = gauss(coreSrc, W, H, 15 * K);
   if (src) {
     // halo takes each tile's own hue (normalised to full brightness) so the glow matches the source
     const hr = new Float32Array(N), hg = new Float32Array(N), hb = new Float32Array(N);
@@ -422,8 +424,8 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
       const c0 = C[p * 4] / 255, c1 = C[p * 4 + 1] / 255, c2 = C[p * 4 + 2] / 255, m = Math.max(c0, c1, c2);
       if (m > 0.05) { hr[p] = c0 / m; hg[p] = c1 / m; hb[p] = c2 / m; } else { hr[p] = th.avg[0]; hg[p] = th.avg[1]; hb[p] = th.avg[2]; }
     }
-    const fr = gauss(hr, W, H, 45), fg = gauss(hg, W, H, 45), fb = gauss(hb, W, H, 45);
-    const nr = gauss(hr, W, H, 16), ng = gauss(hg, W, H, 16), nb = gauss(hb, W, H, 16);
+    const fr = gauss(hr, W, H, 45 * K), fg = gauss(hg, W, H, 45 * K), fb = gauss(hb, W, H, 45 * K);
+    const nr = gauss(hr, W, H, 16 * K), ng = gauss(hg, W, H, 16 * K), nb = gauss(hb, W, H, 16 * K);
     for (let p = 0; p < N; p++) {
       core[p] *= coreGain * pulse;
       R[p] += fr[p] * 0.28 + nr[p] * 0.45 + core[p] * th.core[0] * 0.75;
@@ -431,7 +433,7 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
       B[p] += fb[p] * 0.28 + nb[p] * 0.45 + core[p] * th.core[2] * 0.75;
     }
   } else {
-    const far = gauss(Tm, W, H, 45), near = gauss(Tm, W, H, 16);
+    const far = gauss(Tm, W, H, 45 * K), near = gauss(Tm, W, H, 16 * K);
     for (let p = 0; p < N; p++) {
       core[p] *= coreGain * pulse;
       R[p] += far[p] * th.halo_far[0] + near[p] * th.halo_near[0] + core[p] * th.core[0] * 0.75;
@@ -461,7 +463,7 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
     const hl = col.map((v) => clamp01(v * 1.35 + 0.06));
     for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) {
       const p = y * W + x;
-      const cc = (CELL >= 6 && (y === y0 || x === x0)) ? hl : col;
+      const cc = (CELL >= 6 * K && (y - y0 < K || x - x0 < K)) ? hl : col;
       R[p] = R[p] * (1 - a) + cc[0] * a; G[p] = G[p] * (1 - a) + cc[1] * a; B[p] = B[p] * (1 - a) + cc[2] * a;
     }
   }
@@ -490,7 +492,7 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
       let stray = false;
       if (!inside && cov < 0.4 && GL.stray[r][c] < 0.045) {
         let mx = 0;
-        const ya = Math.max(0, y0 - 18), yb = Math.min(H, y0 + GC + 18), xa = Math.max(0, x0 - 18), xb = Math.min(W, x0 + cw_ + 18);
+        const sr = Math.round(18 * K), ya = Math.max(0, y0 - sr), yb = Math.min(H, y0 + GC + sr), xa = Math.max(0, x0 - sr), xb = Math.min(W, x0 + cw_ + sr);
         for (let y = ya; y < yb; y += 2) for (let x = xa; x < xb; x += 2) if (Ms[y * W + x] > mx) mx = Ms[y * W + x];
         stray = mx > 0.3;
       }
@@ -512,10 +514,10 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
     tA[p] = td[p * 4 + 3] / 255;
     tR[p] = td[p * 4] / 255; tG[p] = td[p * 4 + 1] / 255; tB[p] = td[p * 4 + 2] / 255;
   }
-  const tAb = gauss(tA, W, H, 0.45);
+  const tAb = gauss(tA, W, H, 0.45 * K);
   const pr = new Float32Array(N), pg = new Float32Array(N), pb = new Float32Array(N);
   for (let p = 0; p < N; p++) { pr[p] = tR[p] * tA[p]; pg[p] = tG[p] * tA[p]; pb[p] = tB[p] * tA[p]; }
-  const gr = gauss(pr, W, H, 2.5), gg = gauss(pg, W, H, 2.5), gb = gauss(pb, W, H, 2.5);
+  const gr = gauss(pr, W, H, 2.5 * K), gg = gauss(pg, W, H, 2.5 * K), gb = gauss(pb, W, H, 2.5 * K);
   for (let p = 0; p < N; p++) {
     const a = tAb[p];
     R[p] = R[p] * (1 - a) + tR[p] * a + gr[p] * 0.25;
@@ -533,7 +535,7 @@ export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, fr
   }
 
   // optics: soft focus, vignette, grain, black crush
-  const bR = gauss(R, W, H, 1.6), bG = gauss(G, W, H, 1.6), bB = gauss(B, W, H, 1.6);
+  const bR = gauss(R, W, H, 1.6 * K), bG = gauss(G, W, H, 1.6 * K), bB = gauss(B, W, H, 1.6 * K);
   const out = new ImageData(W, H), od = out.data;
   const gR = rng(frameSeed);
   for (let y = 0; y < H; y++) {
@@ -559,10 +561,12 @@ export class Renderer {
   constructor(seq, themeName, seed, opts) {
     this.seq = seq; this.seed = seed; this.o = opts;
     this.th = themeName === "original" ? originalTheme(seq.avg || [1, 1, 1]) : THEMES[themeName];
-    this.W = seq.W; this.H = seq.H; this.cell = opts.cell;
+    this.W = seq.W; this.H = seq.H;
+    const K = opts.k || 1;
+    this.cell = Math.max(2, Math.round(opts.cell * K));
     this.lay = new Layout(this.W, this.H, this.cell, seed);
     // character grid: explicit size if set, otherwise follow the tiles but never below 12px
-    const gcell = opts.charSize > 0 ? Math.round(opts.charSize) : Math.max(this.cell, 12);
+    const gcell = Math.round((opts.charSize > 0 ? opts.charSize : Math.max(opts.cell, 12)) * K);
     this.lay.gcell = gcell;
     this.lay.g = gcell === this.cell ? this.lay : new Layout(this.W, this.H, gcell, seed + 1);
     this.text = makeCanvas(this.W, this.H);
