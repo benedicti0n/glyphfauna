@@ -56,6 +56,16 @@ THEMES = {
         dots=A([[0.22, 0.08, 0.02], [0.18, 0.03, 0.02], [0.04, 0.10, 0.20], [0.15, 0.13, 0.11]]),
         glyphs=A([[0.92, 0.86, 0.78], [0.40, 0.70, 0.98], [0.88, 0.40, 0.14], [1.0, 1.0, 1.0]]),
         hot_glyph=A([0.70, 0.56, 0.44])),
+    # violet: purple-magenta glow (cat eyes), acid-green accent glyphs
+    "violet": dict(
+        bg_top=A([0.026, 0.0, 0.036]), bg_bot=A([0.008, 0.0, 0.012]), bg_var_ch=2,
+        leak=A([0.40, 0.08, 0.60]), leak_wide=A([0.04, 0.0, 0.06]),
+        halo_far=A([0.26, 0.03, 0.36]) * 0.85, halo_near=A([0.52, 0.14, 0.66]) * 0.75,
+        tail_glow=A([0.50, 0.10, 0.80]) * 0.85, core=A([0.98, 0.84, 1.0]), wash=A([1.0, 0.92, 1.0]),
+        tints=A([[0.80, 0.58, 0.86], [0.72, 0.22, 0.88], [0.52, 0.46, 0.88], [0.96, 0.88, 0.99]]),
+        dots=A([[0.16, 0.03, 0.22], [0.05, 0.18, 0.10], [0.08, 0.05, 0.24], [0.14, 0.11, 0.17]]),
+        glyphs=A([[0.92, 0.85, 0.96], [0.62, 0.98, 0.62], [0.66, 0.32, 0.90], [1.0, 1.0, 1.0]]),
+        hot_glyph=A([0.66, 0.50, 0.76]), deep=A([0.30, 0.06, 0.42])),
     # aurora: green/teal northern lights, violet accent glyphs
     "aurora": dict(
         bg_top=A([0.0, 0.028, 0.030]), bg_bot=A([0.0, 0.008, 0.012]), bg_var_ch=1,
@@ -120,7 +130,7 @@ class OutlineSubject:
         c = np.array(subj["core"], float) + (P.mean(0) - np.array(subj["outline"], float).mean(0))
         dcore = np.sqrt((xx - c[0]) ** 2 + (yy - c[1]) ** 2)
         heat = np.exp(-(dcore / 125) ** 2)
-        return M, heat, s_map
+        return M, heat, s_map, None
 
 
 
@@ -213,7 +223,12 @@ class SequenceSubject:
             r = self.subj.get("core_radius", 130)
             heat = heat * np.exp(-(((xx - cx) ** 2 + (yy - cy) ** 2) / r ** 2))
         s_map = np.zeros_like(M)
-        return M, heat, s_map
+        detail = None
+        if self.subj.get("detail", 0) > 0:
+            # thin dark lines inside the bright shape (pupils, rings): local high-pass, darks only
+            hp = gaussian_filter(L, 1.0) - gaussian_filter(L, self.subj.get("detail_radius", 9))
+            detail = np.clip(-hp / self.subj.get("detail_contrast", 0.12), 0, 1) * (M > 0.5)
+        return M, heat, s_map, detail
 
 
 # ---------------------------------------------------------------- layout
@@ -267,7 +282,8 @@ class Layout:
 
 
 # ---------------------------------------------------------------- compositor
-def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6):
+def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6,
+            detail=None, detail_gain=0.0):
     rng = np.random.default_rng(frame_seed)
     ph = 2 * math.pi * t
     Ms = gaussian_filter(M_sharp, 2.0)
@@ -311,10 +327,17 @@ def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6
             if cov < 0.45:
                 continue
             Tm[ys, xs] = 1.0
-            cells.append((r, c, y0, x0, ys, xs, cov))
+            dv = 0.0
+            if detail is not None:
+                dv = float(np.percentile(detail[ys, xs], 95)) * detail_gain
+            cells.append((r, c, y0, x0, ys, xs, cov, dv))
+    Dt = np.zeros((H, W), np.float32)
+    for r, c, y0, x0, ys, xs, cov, dv in cells:
+        if dv > 0:
+            Dt[ys, xs] = min(1.0, dv)
 
     # --- soft core cloud + halo, both derived from the stepped tile mask
-    core = gaussian_filter(Tm * heat, 15) * core_gain * pulse
+    core = gaussian_filter(Tm * heat * (1 - 0.85 * Dt), 15) * core_gain * pulse
     tailw = np.clip((s - 0.45) / 0.4, 0, 1)
     img += gaussian_filter(Tm, 45)[..., None] * th["halo_far"]
     img += gaussian_filter(Tm, 16)[..., None] * th["halo_near"]
@@ -326,7 +349,8 @@ def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6
     tiles = np.zeros_like(img)
     talpha = np.zeros((H, W), np.float32)
     lum = np.clip(core, 0, 1.0)
-    for r, c, y0, x0, ys, xs, cov in cells:
+    deep = th.get("deep", th["tints"][1] * 0.35)
+    for r, c, y0, x0, ys, xs, cov, dv in cells:
         sc = s[ys, xs].mean()
         tint = lay.tint[r, c]
         if sc > 0.62 and tint == 0 and lay.alpha[r, c] > 0.78:
@@ -335,6 +359,9 @@ def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6
         col = th["tints"][tint] * (0.50 + 0.55 * l)
         if sc > 0.55:
             col = col * (0.95 - 0.12 * min(1, (sc - 0.55) * 2.5))
+        if dv > 0:   # pupil / ring tiles: pull toward the deep colour
+            k = min(1.0, dv)
+            col = col * (1 - k) + deep * k
         a = lay.alpha[r, c] * (0.88 + 0.12 * math.sin(lay.shim_k[r, c] * ph + lay.shim_ph[r, c]))
         tiles[ys, xs] = col
         talpha[ys, xs] = a
@@ -354,12 +381,13 @@ def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6
         if y0 + CELL > H:
             continue
         for c in range(lay.cw):
-            x0 = GRID_OX - CELL + c * CHAR_W
+            x0 = int(GRID_OX - CELL + c * CHAR_W)
             if x0 < 0 or x0 + CHAR_W > W:
                 continue
-            cy_, cx_ = y0 + CELL // 2, x0 + CHAR_W // 2
-            cov = M_sharp[y0:y0 + CELL, x0:x0 + CHAR_W].mean()
-            near = Ms[max(0, y0 - 18):y0 + CELL + 18, max(0, x0 - 18):x0 + CHAR_W + 18].max()
+            cw_ = int(CHAR_W)
+            cy_, cx_ = y0 + CELL // 2, x0 + cw_ // 2
+            cov = M_sharp[y0:y0 + CELL, x0:x0 + cw_].mean()
+            near = Ms[max(0, y0 - 18):y0 + CELL + 18, max(0, x0 - 18):x0 + cw_ + 18].max()
             inside = cov > 0.4 and lay.on[r, c]
             stray = (not inside) and cov < 0.4 and near > 0.3 and lay.stray[r, c] < 0.045
             if not (inside or stray) or not lay.visible(r, c, t):
@@ -371,12 +399,14 @@ def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6
             if stray:
                 col = G[1] if lay.stray[r, c] < 0.06 else G[0]
                 a *= 0.55
+            elif Dt[cy_, cx_] > 0.5:
+                col = G[1] if gc in (1, 3) else G[0] * 0.8
             elif lum[cy_, cx_] > 0.85 and gc in (0, 3):
                 col = th["hot_glyph"]
             elif s[cy_, cx_] > 0.62 and gc == 0 and lay.stray[r, c] > 0.6:
                 col = G[2]
             font = fonts[1] if gc == 3 else fonts[0]
-            td.text((x0 + 0.5, y0 + 2), ch, font=font,
+            td.text((x0 + 0.5, y0 + CELL * 0.09), ch, font=font,
                     fill=tuple(int(v * 255) for v in col) + (int(a * 255),))
     ta = np.asarray(txt, np.float32) / 255.0
     ta_rgb, ta_a = ta[..., :3], ta[..., 3:4]
@@ -410,16 +440,22 @@ def render(subj, base_dir=".", theme=None, seed=7, frames=72, fps=None, still=No
         src = OutlineSubject(subj, frames)
         fps = fps or 24
     W, H, N = src.W, src.H, src.frames
+    global CELL, CHAR_W
+    CELL = int(subj.get("cell", 22))          # tile size; glyphs scale with it
+    CHAR_W = CELL / 2
+    fsize = round(18 * CELL / 22)
+    fonts = (ImageFont.truetype(FONT_PATH, fsize), ImageFont.truetype(FONT_BOLD, fsize))
     lay = Layout(W, H, np.random.default_rng(seed))
-    fonts = (ImageFont.truetype(FONT_PATH, 18), ImageFont.truetype(FONT_BOLD, 18))
     out = out_dir or os.path.join(HERE, "out")
     os.makedirs(out, exist_ok=True)
     name = name or (subj["name"] + ("" if theme_name == subj.get("theme", "ocean") else f"_{theme_name}"))
     gain = subj.get("core_gain", 1.6)
 
+    dgain = subj.get("detail", 0.0)
+
     def frame(i):
-        M, heat, s = src.shape(i)
-        return compose(M, heat, s, th, lay, i / N, fonts, W, H, seed * 1000 + i, gain)
+        M, heat, s, detail = src.shape(i)
+        return compose(M, heat, s, th, lay, i / N, fonts, W, H, seed * 1000 + i, gain, detail, dgain)
 
     res = {"frames": N, "fps": fps}
     if still_pos is not None:

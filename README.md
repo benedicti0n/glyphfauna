@@ -15,7 +15,7 @@ python gui.py
 ```
 It opens in your browser:
 1. Pick **Upload my own** and drop in a GIF/MP4/MOV/WebM, or use the built-in **heart** or **shark**.
-2. Choose a colour theme: `ocean`, `rose`, `ember` or `aurora`.
+2. Choose a colour theme: `ocean`, `rose`, `ember`, `aurora` or `violet`.
 3. Adjust size, position and brightness cut-off, then hit **Preview frame**.
 4. **Render loop** gives you an MP4 (best for X: it loops like a GIF and looks sharper) and a GIF.
 
@@ -52,6 +52,11 @@ GIF/video subject (`subjects/heart.json`):
   "threshold": [0.36, 0.56], "interp": 2, "theme": "rose", "core_radius": 95, "core_gain": 1.25 }
 ```
 Leave out `scale`/`source_center` and set `"fill": 0.6` to auto-centre and auto-size the subject.
+
+Optional extras:
+- `"cell": 15` sets a smaller tile size for more detail (default 22). Glyphs scale with it.
+- `"detail": 1.3` keeps thin dark lines inside the shape (pupils, iris rings) by darkening the tiles they cross.
+  `detail_radius` and `detail_contrast` tune how thin and how faint a line it catches.
 
 Traced subject (`subjects/shark.json`): `outline` points on the 736×1104 canvas, a `head`→`tail` axis,
 a `core` point and fin index ranges `[start, end, amplitude_px, phase]`.

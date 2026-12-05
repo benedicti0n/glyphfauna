@@ -1,0 +1,30 @@
+{
+  "name": "eyes",
+  "type": "sequence",
+  "source": "src/eyes.gif",
+  "canvas": [
+    736,
+    1104
+  ],
+  "scale": 2.3,
+  "source_center": [
+    230,
+    120
+  ],
+  "center": [
+    0.5,
+    0.46
+  ],
+  "threshold": [
+    0.4,
+    0.62
+  ],
+  "interp": 2,
+  "theme": "violet",
+  "core_radius": 400,
+  "core_gain": 1.15,
+  "detail": 1.35,
+  "detail_radius": 8,
+  "detail_contrast": 0.07,
+  "cell": 15
+}
