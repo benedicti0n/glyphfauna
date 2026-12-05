@@ -3,8 +3,8 @@
   "type": "sequence",
   "source": "src/heart.gif",
   "canvas": [
-    736,
-    1104
+    1280,
+    720
   ],
   "scale": 3.3,
   "source_center": [
@@ -13,7 +13,7 @@
   ],
   "center": [
     0.5,
-    0.48
+    0.56
   ],
   "threshold": [
     0.36,
@@ -22,5 +22,6 @@
   "interp": 2,
   "theme": "rose",
   "core_gain": 1.25,
-  "core_radius": 95
+  "core_radius": 95,
+  "background": "black"
 }

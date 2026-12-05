@@ -3,17 +3,17 @@
   "type": "sequence",
   "source": "src/eyes.gif",
   "canvas": [
-    736,
-    1104
+    1280,
+    720
   ],
-  "scale": 2.3,
+  "scale": 3.3,
   "source_center": [
     230,
     120
   ],
   "center": [
     0.5,
-    0.46
+    0.5
   ],
   "threshold": [
     0.4,
@@ -22,9 +22,10 @@
   "interp": 2,
   "theme": "violet",
   "core_radius": 400,
-  "core_gain": 1.15,
-  "detail": 1.35,
-  "detail_radius": 8,
-  "detail_contrast": 0.07,
-  "cell": 15
+  "core_gain": 1.7,
+  "detail": 1.9,
+  "detail_radius": 14,
+  "detail_contrast": 0.06,
+  "cell": 18,
+  "background": "black"
 }

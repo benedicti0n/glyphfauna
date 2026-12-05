@@ -100,7 +100,10 @@ def raster(pts, W, H, ss=2):
 class OutlineSubject:
     def __init__(self, subj, frames):
         self.subj, self.frames = subj, frames
-        self.W, self.H = subj["canvas"]
+        self.W, self.H = subj.get("output", subj["canvas"])
+        # outline is traced on "canvas"; shift it to sit centred on the "output" frame
+        cw, ch = subj["canvas"]
+        self.shift = np.array([(self.W - cw) / 2, (self.H - ch) / 2]) + np.array(subj.get("nudge", [0, 0]))
 
     def shape(self, i):
         subj, t = self.subj, i / self.frames
@@ -122,12 +125,14 @@ class OutlineSubject:
             k = np.sin(np.linspace(0, math.pi, len(idx)))
             P[idx, 1] += amp * k * math.sin(ph * 2 + phase)
         P += np.array([5 * math.sin(ph), 4 * math.sin(ph + 1.3)])
+        P += self.shift
+        Ah = Ah + self.shift
 
         W, H = self.W, self.H
         M = raster(P, W, H)
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
         s_map = ((xx - Ah[0]) * u[0] + (yy - Ah[1]) * u[1]) / L
-        c = np.array(subj["core"], float) + (P.mean(0) - np.array(subj["outline"], float).mean(0))
+        c = np.array(subj["core"], float) + (P.mean(0) - np.array(subj["outline"], float).mean(0))  # includes shift
         dcore = np.sqrt((xx - c[0]) ** 2 + (yy - c[1]) ** 2)
         heat = np.exp(-(dcore / 125) ** 2)
         return M, heat, s_map, None
@@ -175,13 +180,16 @@ def measure_subject(lum, thresh):
     return float((x0 + x1) / 2), float((y0 + y1) / 2), float(max(8, x1 - x0)), float(max(8, y1 - y0))
 
 # ---------------------------------------------------------------- sequence subjects (GIF / video)
+DEFAULT_CANVAS = [1280, 720]   # 16:9, what we post on X
+
+
 class SequenceSubject:
     """Each source frame -> mask (where it's bright) + heat (how bright). Frames are
     cross-faded `interp`x so the tiles change more smoothly than the source frame rate."""
 
     def __init__(self, subj, base_dir):
         self.subj = subj
-        self.W, self.H = subj["canvas"]
+        self.W, self.H = subj.setdefault("canvas", DEFAULT_CANVAS)
         lum, dur = load_frames(os.path.join(base_dir, subj["source"]),
                                subj.get("max_frames", 120), subj.get("source_fps"))
         self.src = lum
@@ -194,7 +202,7 @@ class SequenceSubject:
             cx, cy, bw, bh = measure_subject(lum, lo)
             subj.setdefault("source_center", [cx, cy])
             fill = subj.get("fill", 0.55)   # subject width as fraction of canvas width
-            subj.setdefault("scale", round(min(self.W * fill / bw, self.H * 0.6 / bh), 3))
+            subj.setdefault("scale", round(min(self.W * fill / bw, self.H * 0.8 / bh), 3))
         subj.setdefault("center", [0.5, 0.48])
         sc = subj["scale"]
         cx, cy = subj["source_center"]
@@ -283,28 +291,31 @@ class Layout:
 
 # ---------------------------------------------------------------- compositor
 def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6,
-            detail=None, detail_gain=0.0):
+            detail=None, detail_gain=0.0, black=False):
     rng = np.random.default_rng(frame_seed)
     ph = 2 * math.pi * t
     Ms = gaussian_filter(M_sharp, 2.0)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
 
-    # --- background
-    k = (yy / H)[..., None]
-    img = th["bg_top"] * (1 - k) + th["bg_bot"] * k
-    img = img.astype(np.float32)
+    # --- background ("black" = true #000000, nothing but the subject and its glow)
+    if black:
+        img = np.zeros((H, W, 3), np.float32)
+    else:
+        k = (yy / H)[..., None]
+        img = (th["bg_top"] * (1 - k) + th["bg_bot"] * k).astype(np.float32)
     d = np.sqrt((xx - (W + 10)) ** 2 + (yy + 20) ** 2)
-    img += np.exp(-(d / 45) ** 2)[..., None] * th["leak"]
-    img += np.exp(-(d / 300) ** 2)[..., None] * th["leak_wide"]
-    gy = ((yy - GRID_OY) // CELL).astype(int).clip(0, lay.gh - 1)
-    gx = ((xx - GRID_OX) // CELL).astype(int).clip(0, lay.gw - 1)
-    img[..., th["bg_var_ch"]] += lay.bgvar[gy, gx]
+    if not black:
+        img += np.exp(-(d / 45) ** 2)[..., None] * th["leak"]
+        img += np.exp(-(d / 300) ** 2)[..., None] * th["leak_wide"]
+        gy = ((yy - GRID_OY) // CELL).astype(int).clip(0, lay.gh - 1)
+        gx = ((xx - GRID_OX) // CELL).astype(int).clip(0, lay.gw - 1)
+        img[..., th["bg_var_ch"]] += lay.bgvar[gy, gx]
     dots = np.zeros_like(img)
     for r in range(lay.gh):
         for c in range(lay.gw):
             x0 = GRID_OX + c * CELL + CELL // 2 - 1
             y0 = GRID_OY + r * CELL + CELL // 2 - 1
-            if 0 <= x0 < W - 2 and 0 <= y0 < H - 2:
+            if not black and 0 <= x0 < W - 2 and 0 <= y0 < H - 2:
                 a = lay.dot_amp[r, c] * (0.65 + 0.35 * math.sin(ph + lay.dot_ph[r, c]))
                 dots[y0:y0 + 2, x0:x0 + 2] = th["dots"][lay.dot_col[r, c]] * a * 1.9
     img += gaussian_filter(dots, (0.6, 0.6, 0))
@@ -422,7 +433,12 @@ def compose(M_sharp, heat, s, th, lay, t, fonts, W, H, frame_seed, core_gain=1.6
     img = 0.6 * img + 0.4 * gaussian_filter(img, (1.6, 1.6, 0))
     vig = 1 - 0.28 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2)
     img *= vig[..., None]
-    img += rng.normal(0, 0.006, img.shape).astype(np.float32)
+    grain = rng.normal(0, 0.006, img.shape).astype(np.float32)
+    if black:
+        grain *= np.clip(img.max(2, keepdims=True) * 6, 0, 1)
+    img += grain
+    if black:
+        img = np.clip((img - 0.006) / 0.994, 0, 1)
     img = np.clip(img, 0, 1) ** 1.02
     return Image.fromarray((img * 255 + 0.5).astype(np.uint8))
 
@@ -452,10 +468,11 @@ def render(subj, base_dir=".", theme=None, seed=7, frames=72, fps=None, still=No
     gain = subj.get("core_gain", 1.6)
 
     dgain = subj.get("detail", 0.0)
+    black = subj.get("background", "black") == "black"
 
     def frame(i):
         M, heat, s, detail = src.shape(i)
-        return compose(M, heat, s, th, lay, i / N, fonts, W, H, seed * 1000 + i, gain, detail, dgain)
+        return compose(M, heat, s, th, lay, i / N, fonts, W, H, seed * 1000 + i, gain, detail, dgain, black)
 
     res = {"frames": N, "fps": fps}
     if still_pos is not None:

@@ -15,9 +15,10 @@ python gui.py
 ```
 It opens in your browser:
 1. Pick **Upload my own** and drop in a GIF/MP4/MOV/WebM, or use the built-in **heart** or **shark**.
-2. Choose a colour theme: `ocean`, `rose`, `ember`, `aurora` or `violet`.
-3. Adjust size, position and brightness cut-off, then hit **Preview frame**.
-4. **Render loop** gives you an MP4 (best for X: it loops like a GIF and looks sharper) and a GIF.
+2. Pick the format (16:9 for X posts by default, or 2:3 vertical) and background (pitch black by default).
+3. Choose a colour theme: `ocean`, `rose`, `ember`, `aurora` or `violet`.
+4. Adjust size, position and brightness cut-off, then hit **Preview frame**.
+5. **Render loop** gives you an MP4 (best for X: it loops like a GIF and looks sharper) and a GIF.
 
 Tips: the shape looks blobby → raise the *brightness cut-off*. Parts are missing → lower it.
 **New seed** reshuffles the glyphs and tiles without changing the motion.
@@ -51,6 +52,8 @@ GIF/video subject (`subjects/heart.json`):
   "canvas": [736, 1104], "scale": 3.3, "source_center": [273, 140], "center": [0.5, 0.48],
   "threshold": [0.36, 0.56], "interp": 2, "theme": "rose", "core_radius": 95, "core_gain": 1.25 }
 ```
+Canvas defaults to 1280×720 (16:9). `"background": "black"` (default) gives true #000000 around the subject; `"tinted"` uses the theme's gradient, dots and light leak.
+
 Leave out `scale`/`source_center` and set `"fill": 0.6` to auto-centre and auto-size the subject.
 
 Optional extras:

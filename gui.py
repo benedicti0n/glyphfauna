@@ -14,10 +14,15 @@ PRESETS = ["Upload my own", "heart (sample GIF)", "shark (traced outline)"]
 THEMES = list(R.THEMES)
 
 
-def build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, cell=22, detail=0.0):
+def build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, cell=22, detail=0.0,
+                  aspect="16:9 (X post)", bg="Pitch black"):
+    canvas = [1280, 720] if aspect.startswith("16") else [736, 1104]
+    background = "black" if bg.startswith("Pitch") else "tinted"
     """Turn the GUI state into (subject dict, base_dir)."""
     if preset.startswith("shark"):
         subj = json.load(open(os.path.join(SUBJ, "shark.json")))
+        subj["output"] = canvas
+        subj["background"] = "black" if bg.startswith("Pitch") else "navy"
         return subj, SUBJ
     if preset.startswith("heart"):
         path, name = os.path.join(SUBJ, "src", "heart.gif"), "heart"
@@ -31,7 +36,7 @@ def build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, 
     shutil.copy(path, dst)
     subj = {
         "name": name, "type": "sequence", "source": os.path.basename(dst),
-        "canvas": [736, 1104], "fill": fill, "center": [cx, cy],
+        "canvas": canvas, "background": background, "fill": fill, "center": [cx, cy],
         "threshold": [lo, max(hi, lo + 0.02)], "interp": int(interp),
         "core_radius": core_r, "core_gain": core_g,
         "cell": int(cell), "detail": float(detail), "detail_radius": 8, "detail_contrast": 0.07,
@@ -39,15 +44,15 @@ def build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, 
     return subj, work
 
 
-def preview(preset, upload, theme, seed, pos, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail):
-    subj, base = build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail)
+def preview(preset, upload, theme, seed, pos, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail, aspect, bg):
+    subj, base = build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail, aspect, bg)
     res = R.render(subj, base, theme, int(seed), still_pos=pos, out_dir=tempfile.mkdtemp(), name="preview")
     return res["still"], f"Frame {res['index'] + 1} of {res['frames']} · {res['fps']} fps"
 
 
-def full_render(preset, upload, theme, seed, pos, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail,
+def full_render(preset, upload, theme, seed, pos, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail, aspect, bg,
                 gif_w, progress=gr.Progress()):
-    subj, base = build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail)
+    subj, base = build_subject(preset, upload, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail, aspect, bg)
     name = f"{subj['name']}_{theme}_s{int(seed)}"
     t0 = time.time()
     res = R.render(subj, base, theme, int(seed), gif_width=int(gif_w), out_dir=OUT, name=name,
@@ -83,11 +88,14 @@ with gr.Blocks(title="glyphfauna") as app:
                              file_types=[".gif", ".webp", ".png", ".mp4", ".mov", ".webm", ".mkv", ".m4v"])
             theme = gr.Radio(THEMES, value="rose", label="Colour theme")
             with gr.Row():
+                aspect = gr.Radio(["16:9 (X post)", "2:3 (vertical)"], value="16:9 (X post)", label="Format")
+                bg = gr.Radio(["Pitch black", "Tinted"], value="Pitch black", label="Background")
+            with gr.Row():
                 seed = gr.Number(7, label="Seed (glyph & tile layout)", precision=0)
                 dice = gr.Button("🎲 New seed", size="sm")
             with gr.Group(visible=True) as seq_box:
                 with gr.Accordion("Shape", open=True):
-                    fill = gr.Slider(0.2, 0.95, 0.6, step=0.01, label="Size (width of canvas)")
+                    fill = gr.Slider(0.2, 0.95, 0.45, step=0.01, label="Size (width of canvas)")
                     with gr.Row():
                         cx = gr.Slider(0.1, 0.9, 0.5, step=0.01, label="Position X")
                         cy = gr.Slider(0.1, 0.9, 0.48, step=0.01, label="Position Y")
@@ -108,12 +116,12 @@ with gr.Blocks(title="glyphfauna") as app:
                 btn_prev = gr.Button("Preview frame")
                 btn_render = gr.Button("Render loop", variant="primary")
         with gr.Column(scale=6):
-            still = gr.Image(label="Preview", height=620)
+            still = gr.Image(label="Preview", height=420)
             status = gr.Markdown("")
-            video = gr.Video(label="Loop (MP4)", loop=True, autoplay=True, height=620)
+            video = gr.Video(label="Loop (MP4)", loop=True, autoplay=True, height=420)
             files = gr.File(label="Downloads (MP4 for X, GIF)", file_count="multiple")
 
-    inputs = [preset, upload, theme, seed, pos, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail]
+    inputs = [preset, upload, theme, seed, pos, fill, cx, cy, lo, hi, interp, core_r, core_g, cell, detail, aspect, bg]
     preset.change(on_preset, preset, [upload, seq_box, theme])
     dice.click(lambda: int(time.time() * 1000) % 100000, None, seed)
     btn_prev.click(preview, inputs, [still, status])
