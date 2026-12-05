@@ -561,7 +561,8 @@ export class Renderer {
     this.th = themeName === "original" ? originalTheme(seq.avg || [1, 1, 1]) : THEMES[themeName];
     this.W = seq.W; this.H = seq.H; this.cell = opts.cell;
     this.lay = new Layout(this.W, this.H, this.cell, seed);
-    const gcell = Math.max(this.cell, 12);
+    // character grid: explicit size if set, otherwise follow the tiles but never below 12px
+    const gcell = opts.charSize > 0 ? Math.round(opts.charSize) : Math.max(this.cell, 12);
     this.lay.gcell = gcell;
     this.lay.g = gcell === this.cell ? this.lay : new Layout(this.W, this.H, gcell, seed + 1);
     this.text = makeCanvas(this.W, this.H);

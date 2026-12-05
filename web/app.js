@@ -11,14 +11,14 @@ const MAX_FRAMES = 120;
 const state = { frames: null, frameMs: 100, name: "glyph", seq: null, renderer: null, busy: false, results: [] };
 
 // ---------------------------------------------------------------- controls
-const sliders = ["fill", "cx", "cy", "lo", "hi", "interp", "cell", "detail", "coreR", "coreG", "pos", "gifW"];
+const sliders = ["fill", "cx", "cy", "lo", "hi", "interp", "cell", "chars", "detail", "coreR", "coreG", "pos", "gifW"];
 function readOpts() {
   const v = (id) => parseFloat($(id).value);
   const wide = $("aspect").value === "16:9";
   return {
     canvas: wide ? [1280, 720] : [736, 1104],
     fill: v("fill"), center: [v("cx"), v("cy")], threshold: [v("lo"), v("hi")],
-    interp: v("interp"), cell: v("cell"), detail: v("detail"), detailRadius: Math.max(6, v("cell") * 0.6),
+    interp: v("interp"), cell: v("cell"), charSize: v("chars") <= 5 ? 0 : v("chars"), detail: v("detail"), detailRadius: Math.max(6, v("cell") * 0.6),
     detailContrast: 0.06, coreRadius: v("coreR"), coreGain: v("coreG"),
     black: $("bg").value === "black",
     original: currentTheme() === "original",
@@ -26,6 +26,7 @@ function readOpts() {
 }
 function syncLabels() {
   for (const id of sliders) { const o = $(id + "_v"); if (o) o.textContent = $(id).value; }
+  if (parseFloat($("chars").value) <= 5) $("chars_v").textContent = `auto (${Math.max(parseFloat($("cell").value), 12)})`;
 }
 
 // theme swatches

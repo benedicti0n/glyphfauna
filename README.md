@@ -13,8 +13,9 @@ Framework Preset **Other** → Deploy. No build step.
 **Run locally:** `cd web && python -m http.server 8000`, then open http://localhost:8000.
 
 **Original theme:** keeps the source's own colours. Each tile takes the colour of the part of the source
-it covers, and the glow takes the colour of the tiles. **Tile size** goes down to 2 px. The code characters keep their own grid (never smaller
-than 12 px), so they stay readable over tiny tiles.
+it covers, and the glow takes the colour of the tiles. **Tile size** goes down to 2 px. The code characters have their own **Character size**
+slider (6–36 px). Far left is *auto*: it follows the tile size but never goes below 12 px, so characters stay
+readable over tiny tiles.
 
 **Emoticon caption:** open *CAPTION AI · KEY*, pick Gemini or OpenRouter, paste your API key, then hit
 **(◕‿◕) Caption**. It sends the current preview frame to the model and returns a one-line caption made only of
