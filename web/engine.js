@@ -59,6 +59,51 @@ export const THEMES = {
   },
 };
 
+// "original": colours come from the source itself; theme values are derived from its average colour
+THEMES.original = { swatch: "conic-gradient(#ff6a6a,#ffd36a,#6aff9a,#6ad8ff,#b06aff,#ff6a6a)", derived: true };
+
+function complement(c) {
+  const inv = c.map((v) => 1 - v), m = Math.max(...inv);
+  if (m < 0.08) return [0.6, 0.9, 1];
+  return inv.map((v) => 0.25 + 0.75 * (v / m));
+}
+export function originalTheme(avg) {
+  const mix = (c, t, k) => c.map((v, i) => v * (1 - k) + t[i] * k);
+  const W1 = [1, 1, 1], comp = complement(avg);
+  const mx = avg.indexOf(Math.max(...avg));
+  return {
+    source: true, avg,
+    bg_top: avg.map((v) => v * 0.035), bg_bot: avg.map((v) => v * 0.01), bg_var_ch: mx,
+    leak: avg.map((v) => v * 0.5), leak_wide: avg.map((v) => v * 0.05),
+    halo_far: avg.map((v) => v * 0.3), halo_near: avg.map((v) => v * 0.5),
+    core: mix(avg, W1, 0.75), wash: mix(avg, W1, 0.85),
+    tints: [avg, avg, avg, avg],
+    dots: [avg.map((v) => v * 0.2), comp.map((v) => v * 0.15), avg.map((v) => v * 0.12), [0.14, 0.14, 0.16]],
+    glyphs: [mix(avg, W1, 0.8), comp, avg.map((v) => v * 0.75), W1],
+    hot_glyph: mix(avg, [0.55, 0.55, 0.6], 0.55), deep: avg.map((v) => v * 0.3),
+  };
+}
+
+/** Saturation-weighted average colour of the bright subject across frames, normalised to max channel = 1. */
+export function averageColor(frames, thresh) {
+  let r = 0, g = 0, b = 0, ws = 0;
+  const step = Math.max(1, Math.floor(frames.length / 12));
+  for (let k = 0; k < frames.length; k += step) {
+    const f = frames[k];
+    for (let y = 0; y < f.ch; y++) for (let x = 0; x < f.cw; x++) {
+      const L = f.lum[Math.min(f.h - 1, y * 2) * f.w + Math.min(f.w - 1, x * 2)];
+      if (L <= thresh) continue;
+      const p = (y * f.cw + x) * 4, cr = f.rgb[p], cg = f.rgb[p + 1], cb = f.rgb[p + 2];
+      const mxc = Math.max(cr, cg, cb), mnc = Math.min(cr, cg, cb);
+      const w = L * (0.15 + (mxc ? (mxc - mnc) / mxc : 0));
+      r += cr * w; g += cg * w; b += cb * w; ws += w;
+    }
+  }
+  if (!ws) return [1, 1, 1];
+  const c = [r / ws, g / ws, b / ws], m = Math.max(...c, 1);
+  return c.map((v) => v / m);
+}
+
 // ------------------------------------------------------------------ random
 export function rng(seed) {
   let a = (seed >>> 0) || 1;
@@ -173,6 +218,12 @@ export class Sequence {
     const { w, h } = frames[0];
     this.srcCanvas = makeCanvas(w, h);
     this.placeCanvas = makeCanvas(this.W, this.H);
+    this.original = !!opts.original && !!frames[0].rgb;
+    if (this.original) {
+      this.avg = averageColor(frames, opts.threshold[0]);
+      this.rgbCanvas = makeCanvas(frames[0].cw, frames[0].ch);
+      this.colorCanvas = makeCanvas(this.W, this.H);
+    }
   }
   shape(i) {
     const { frames, interp, W, H, o } = this;
@@ -219,7 +270,24 @@ export class Sequence {
         detail[p] = M[p] > 0.5 ? Math.min(1, Math.max(0, -hp / o.detailContrast)) : 0;
       }
     }
-    return { M, heat, detail };
+    let C = null;
+    if (this.original) {
+      const { cw, ch } = a, rctx = this.rgbCanvas.getContext("2d");
+      const cid = rctx.createImageData(cw, ch), d = cid.data;
+      for (let p = 0; p < cw * ch * 4; p += 4) {
+        d[p] = a.rgb[p] * (1 - f) + b.rgb[p] * f;
+        d[p + 1] = a.rgb[p + 1] * (1 - f) + b.rgb[p + 1] * f;
+        d[p + 2] = a.rgb[p + 2] * (1 - f) + b.rgb[p + 2] * f;
+        d[p + 3] = 255;
+      }
+      rctx.putImageData(cid, 0, 0);
+      const cctx = this.colorCanvas.getContext("2d", { willReadFrequently: true });
+      cctx.fillStyle = "#000"; cctx.fillRect(0, 0, W, H);
+      cctx.imageSmoothingEnabled = true; cctx.imageSmoothingQuality = "high";
+      cctx.drawImage(this.rgbCanvas, this.ox, this.oy, this.dw, this.dh);
+      C = cctx.getImageData(0, 0, W, H).data;
+    }
+    return { M, heat, detail, C };
   }
 }
 
@@ -236,7 +304,7 @@ export class Layout {
     this.gh = Math.floor((H - GRID_OY) / CELL) + 2;
     const gh = this.gh, gw = this.gw, cw = gw * 2;
     this.cw = cw;
-    const grid = (fn, w = gw) => { const a = []; for (let r = 0; r < gh; r++) { const row = []; for (let c = 0; c < w; c++) row.push(fn()); a.push(row); } return a; };
+    const grid = (fn, w = gw, T = Float32Array) => { const a = []; for (let r = 0; r < gh; r++) { const row = new T(w); for (let c = 0; c < w; c++) row[c] = fn(); a.push(row); } return a; };
     this.alpha = grid(() => R.u(0.62, 0.92));
     this.shim_ph = grid(() => R.u(0, 2 * Math.PI));
     this.shim_k = grid(() => R.int(1, 4));
@@ -245,15 +313,15 @@ export class Layout {
     this.dot_amp = grid(() => R.u(0.3, 1));
     this.dot_ph = grid(() => R.u(0, 2 * Math.PI));
     this.bgvar = grid(() => R.normal(0.006));
-    this.on = grid(() => false, cw);
+    this.on = grid(() => 0, cw, Uint8Array);
     for (let r = 0; r < gh; r++) {
       let c = R.int(0, 3);
-      while (c < cw) { const run = R.int(2, 10); for (let j = c; j < Math.min(cw, c + run); j++) this.on[r][j] = true; c += run + R.int(1, 4); }
+      while (c < cw) { const run = R.int(2, 10); for (let j = c; j < Math.min(cw, c + run); j++) this.on[r][j] = 1; c += run + R.int(1, 4); }
     }
     this.base = grid(() => R.int(0, GLYPHS.length), cw);
     this.nchg = grid(() => [0, 0, 1, 2, 3, 4][R.int(0, 6)], cw);
     this.chg_ph = grid(() => R.u(), cw);
-    this.seq = grid(() => [0, 1, 2, 3].map(() => R.int(0, GLYPHS.length)), cw);
+    this.seq = grid(() => R.int(0, GLYPHS.length), cw * 4, Uint8Array);
     this.gcol = grid(() => R.choice([0.76, 0.08, 0.07, 0.09]), cw);
     this.galpha = grid(() => R.u(0.7, 1), cw);
     this.stray = grid(() => R.u(), cw);
@@ -264,7 +332,7 @@ export class Layout {
     const n = this.nchg[r][c];
     if (n === 0) return GLYPHS[this.base[r][c]];
     const i = ((Math.floor(n * t + this.chg_ph[r][c] * n) % n) + n) % n;
-    return GLYPHS[this.seq[r][c][i]];
+    return GLYPHS[this.seq[r][c * 4 + i]];
   }
   visible(r, c, t) {
     const k = this.vis_k[r][c];
@@ -276,7 +344,8 @@ export class Layout {
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /** Returns ImageData (W x H) for one frame. */
-export function compose({ M, heat, detail }, th, lay, t, W, H, CELL, opts, frameSeed, textCanvas) {
+export function compose({ M, heat, detail, C }, th, lay, t, W, H, CELL, opts, frameSeed, textCanvas) {
+  const src = th.source && C;
   const N = W * H, ph = 2 * Math.PI * t;
   const black = opts.black, coreGain = opts.coreGain, detailGain = opts.detail;
   const CHAR_W = CELL / 2;
@@ -345,12 +414,30 @@ export function compose({ M, heat, detail }, th, lay, t, W, H, CELL, opts, frame
   const coreSrc = new Float32Array(N);
   for (let p = 0; p < N; p++) coreSrc[p] = Tm[p] * heat[p] * (1 - 0.85 * Dt[p]);
   const core = gauss(coreSrc, W, H, 15);
-  const far = gauss(Tm, W, H, 45), near = gauss(Tm, W, H, 16);
-  for (let p = 0; p < N; p++) {
-    core[p] *= coreGain * pulse;
-    R[p] += far[p] * th.halo_far[0] + near[p] * th.halo_near[0] + core[p] * th.core[0] * 0.75;
-    G[p] += far[p] * th.halo_far[1] + near[p] * th.halo_near[1] + core[p] * th.core[1] * 0.75;
-    B[p] += far[p] * th.halo_far[2] + near[p] * th.halo_near[2] + core[p] * th.core[2] * 0.75;
+  if (src) {
+    // halo takes each tile's own hue (normalised to full brightness) so the glow matches the source
+    const hr = new Float32Array(N), hg = new Float32Array(N), hb = new Float32Array(N);
+    for (let p = 0; p < N; p++) {
+      if (!Tm[p]) continue;
+      const c0 = C[p * 4] / 255, c1 = C[p * 4 + 1] / 255, c2 = C[p * 4 + 2] / 255, m = Math.max(c0, c1, c2);
+      if (m > 0.05) { hr[p] = c0 / m; hg[p] = c1 / m; hb[p] = c2 / m; } else { hr[p] = th.avg[0]; hg[p] = th.avg[1]; hb[p] = th.avg[2]; }
+    }
+    const fr = gauss(hr, W, H, 45), fg = gauss(hg, W, H, 45), fb = gauss(hb, W, H, 45);
+    const nr = gauss(hr, W, H, 16), ng = gauss(hg, W, H, 16), nb = gauss(hb, W, H, 16);
+    for (let p = 0; p < N; p++) {
+      core[p] *= coreGain * pulse;
+      R[p] += fr[p] * 0.28 + nr[p] * 0.45 + core[p] * th.core[0] * 0.75;
+      G[p] += fg[p] * 0.28 + ng[p] * 0.45 + core[p] * th.core[1] * 0.75;
+      B[p] += fb[p] * 0.28 + nb[p] * 0.45 + core[p] * th.core[2] * 0.75;
+    }
+  } else {
+    const far = gauss(Tm, W, H, 45), near = gauss(Tm, W, H, 16);
+    for (let p = 0; p < N; p++) {
+      core[p] *= coreGain * pulse;
+      R[p] += far[p] * th.halo_far[0] + near[p] * th.halo_near[0] + core[p] * th.core[0] * 0.75;
+      G[p] += far[p] * th.halo_far[1] + near[p] * th.halo_near[1] + core[p] * th.core[1] * 0.75;
+      B[p] += far[p] * th.halo_far[2] + near[p] * th.halo_near[2] + core[p] * th.core[2] * 0.75;
+    }
   }
 
   // tiles
@@ -360,18 +447,27 @@ export function compose({ M, heat, detail }, th, lay, t, W, H, CELL, opts, frame
     let ls = 0, cnt = 0;
     for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) { ls += Math.min(1, core[y * W + x]); cnt++; }
     const l = ls / cnt;
-    let col = th.tints[lay.tint[r][c]].map((v) => v * (0.5 + 0.55 * l));
+    let col;
+    if (src) {
+      // the tile's own average colour from the source, kept at its brightness (with a floor so it still glows)
+      let sr = 0, sg = 0, sb = 0, n2 = 0;
+      for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) { const q = (y * W + x) * 4; sr += C[q]; sg += C[q + 1]; sb += C[q + 2]; n2++; }
+      const c3 = [sr / n2 / 255, sg / n2 / 255, sb / n2 / 255], m = Math.max(...c3);
+      const bright = Math.min(1, Math.max(0.28, m * 1.08)) * (0.72 + 0.42 * l) * [1, 0.82, 0.92, 1.12][lay.tint[r][c]];
+      col = m > 0.02 ? c3.map((v) => clamp01((v / m) * bright)) : th.avg.map((v) => v * bright);
+    } else col = th.tints[lay.tint[r][c]].map((v) => v * (0.5 + 0.55 * l));
     if (dv > 0) { const k = Math.min(1, dv); col = col.map((v, i) => v * (1 - k) + deep[i] * k); }
     const a = lay.alpha[r][c] * (0.88 + 0.12 * Math.sin(lay.shim_k[r][c] * ph + lay.shim_ph[r][c]));
     const hl = col.map((v) => clamp01(v * 1.35 + 0.06));
     for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) {
       const p = y * W + x;
-      const cc = (y === y0 || x === x0) ? hl : col;
+      const cc = (CELL >= 6 && (y === y0 || x === x0)) ? hl : col;
       R[p] = R[p] * (1 - a) + cc[0] * a; G[p] = G[p] * (1 - a) + cc[1] * a; B[p] = B[p] * (1 - a) + cc[2] * a;
     }
   }
 
-  // glyphs (drawn with canvas text, then composited)
+  // glyphs (drawn with canvas text, then composited); below 8px tiles there's no room for legible characters
+  if (CELL >= 8) {
   const tctx = textCanvas.getContext("2d", { willReadFrequently: true });
   tctx.clearRect(0, 0, W, H);
   tctx.textBaseline = "top";
@@ -423,6 +519,10 @@ export function compose({ M, heat, detail }, th, lay, t, W, H, CELL, opts, frame
     R[p] = R[p] * (1 - a) + tR[p] * a + gr[p] * 0.25;
     G[p] = G[p] * (1 - a) + tG[p] * a + gg[p] * 0.25;
     B[p] = B[p] * (1 - a) + tB[p] * a + gb[p] * 0.25;
+  }
+  } // end glyphs
+
+  for (let p = 0; p < N; p++) {
     // core wash (screen)
     const w = core[p] * 0.5;
     R[p] = 1 - (1 - clamp01(R[p])) * (1 - clamp01(w * th.wash[0]));
@@ -455,7 +555,8 @@ export function compose({ M, heat, detail }, th, lay, t, W, H, CELL, opts, frame
 /** Convenience: everything needed to render frame i of a loop. */
 export class Renderer {
   constructor(seq, themeName, seed, opts) {
-    this.seq = seq; this.th = THEMES[themeName]; this.seed = seed; this.o = opts;
+    this.seq = seq; this.seed = seed; this.o = opts;
+    this.th = themeName === "original" ? originalTheme(seq.avg || [1, 1, 1]) : THEMES[themeName];
     this.W = seq.W; this.H = seq.H; this.cell = opts.cell;
     this.lay = new Layout(this.W, this.H, this.cell, seed);
     this.text = makeCanvas(this.W, this.H);

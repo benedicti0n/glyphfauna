@@ -21,6 +21,7 @@ function readOpts() {
     interp: v("interp"), cell: v("cell"), detail: v("detail"), detailRadius: Math.max(6, v("cell") * 0.6),
     detailContrast: 0.06, coreRadius: v("coreR"), coreGain: v("coreG"),
     black: $("bg").value === "black",
+    original: currentTheme() === "original",
   };
 }
 function syncLabels() {
@@ -32,7 +33,8 @@ const themeRow = $("themes");
 for (const [name, th] of Object.entries(THEMES)) {
   const b = document.createElement("button");
   b.className = "swatch"; b.dataset.theme = name; b.title = name;
-  b.innerHTML = `<i style="background:${th.swatch};box-shadow:0 0 14px ${th.swatch}"></i><span>${name}</span>`;
+  const glow = th.derived ? "#ffffff55" : th.swatch;
+  b.innerHTML = `<i style="background:${th.swatch};box-shadow:0 0 14px ${glow}"></i><span>${name}</span>`;
   b.onclick = () => { document.querySelectorAll(".swatch").forEach((x) => x.classList.remove("on")); b.classList.add("on"); schedulePreview(true); };
   themeRow.appendChild(b);
 }
@@ -72,7 +74,13 @@ function shrink(canvas, w, h) {
   const c = makeCanvas(tw, th), ctx = c.getContext("2d", { willReadFrequently: true });
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, tw, th);
   ctx.drawImage(canvas, 0, 0, tw, th);
-  return { lum: lumFromRGBA(ctx.getImageData(0, 0, tw, th).data, tw, th), w: tw, h: th };
+  const lum = lumFromRGBA(ctx.getImageData(0, 0, tw, th).data, tw, th);
+  // colour kept at half resolution (enough for tile colours, light on memory) for the "original" theme
+  const cw = Math.max(1, Math.round(tw / 2)), ch = Math.max(1, Math.round(th / 2));
+  const c2 = makeCanvas(cw, ch), x2 = c2.getContext("2d", { willReadFrequently: true });
+  x2.imageSmoothingQuality = "high";
+  x2.drawImage(c, 0, 0, cw, ch);
+  return { lum, w: tw, h: th, rgb: x2.getImageData(0, 0, cw, ch).data, cw, ch };
 }
 
 async function loadGIF(file) {
