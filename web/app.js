@@ -431,7 +431,7 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); });
 syncLabels();
 
-// ---------------------------------------------------------------- emoticon caption
+// ---------------------------------------------------------------- text-art caption
 const AI_STORE = "glyphfauna.ai.v1";
 try {
   const ai = JSON.parse(localStorage.getItem(AI_STORE) || "null");
@@ -443,10 +443,11 @@ for (const id of ["aiprov", "aikey", "aimodel"]) $(id).addEventListener("change"
 $("capgo").onclick = async () => {
   const out = $("capout"), btn = $("capgo");
   saveAI();
-  btn.disabled = true; out.className = ""; out.textContent = "…";
+  btn.disabled = true; out.className = ""; out.textContent = "…"; $("caplen").textContent = "";
   try {
     const r = await captionFromCanvas($("view"), { provider: $("aiprov").value, key: $("aikey").value.trim(), model: $("aimodel").value.trim() });
     out.textContent = r.caption; out.className = "has"; out.title = `Click to copy · ${r.model}`;
+    $("caplen").textContent = `${r.xlen}/280 on X`;
     $("capcopy").disabled = false;
   } catch (e) {
     out.textContent = "⚠ " + e.message; out.className = "err";

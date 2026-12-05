@@ -29,10 +29,11 @@ readable over tiny tiles.
 and glow scale with it), not stretched, so it stays crisp. The preview stays at 720p for speed. 1080p is the sharpest
 that X shows; 1440p/4K are for wallpaper downloads and take 4–9× longer.
 
-**Emoticon caption:** open *CAPTION AI · KEY*, pick Gemini or OpenRouter, paste your API key, then hit
-**(◕‿◕) Caption**. It sends the current preview frame to the model and returns a one-line caption made only of
-emoticons / kaomoji like `^_^ (╯°□°)╯ ʕ•ᴥ•ʔ` (emoji pictures, words and hashtags are filtered out). Leave *Model* empty to auto-pick the newest
-Flash model. The key is stored only in your browser and sent only to the provider you choose.
+**Text-art caption:** open *CAPTION AI · KEY*, pick Gemini or OpenRouter, paste your API key, then hit **✦ Text art**.
+It sends the current preview frame to the model and returns a small multi-line piece of art made only of kaomoji and
+symbols (♡ ✧ ◉ ╭╮ ( ˘ ³˘) …). Words, emoji pictures, hashtags and code fences are filtered out, and the art is trimmed to
+fit X's 280-character limit (X counts many symbols as 2; the counter shows the X length). Leave *Model* empty to auto-pick
+the newest Flash model. The key is stored only in your browser and sent only to the provider you choose.
 
 MP4 export uses WebCodecs (Chrome, Edge, recent Safari). Browsers without it still get the GIF.
 

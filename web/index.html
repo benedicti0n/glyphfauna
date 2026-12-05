@@ -51,7 +51,9 @@
   a.dl:hover { border-color: var(--acc); }
   .cap { background: var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
   .caprow { display:flex; gap:10px; align-items:center; }
-  #capout { flex:1; min-height:38px; display:flex; align-items:center; padding:0 12px; font-size:22px; letter-spacing:.02em; font-family: system-ui, 'Segoe UI Symbol', 'Noto Sans', sans-serif; border:1px dashed #2a2a3a; border-radius:8px; cursor:pointer; color:var(--dim); overflow-x:auto; white-space:nowrap; }
+  #capout { flex:1; min-height:38px; padding:8px 12px; margin:0; font-size:17px; line-height:1.25; font-family: system-ui, 'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols 2', 'Noto Sans', sans-serif; border:1px dashed #2a2a3a; border-radius:8px; cursor:pointer; color:var(--dim); overflow-x:auto; white-space:pre; }
+  .caprow { align-items:flex-start !important; }
+  #caplen { font-size:11px; color:var(--dim); min-width:58px; text-align:right; }
   #capout.has { border-style:solid; color:var(--text); }
   #capout.err { font-size:12px; letter-spacing:0; color:#ff9a9a; white-space:normal; }
   .row3 { display:grid; grid-template-columns: 140px 1fr 1fr; gap:10px; }
@@ -136,9 +138,9 @@
     <div id="status">Loading…</div>
     <div class="cap">
       <div class="caprow">
-        <button class="ghost" id="capgo" disabled>(◕‿◕) Caption</button>
-        <div id="capout" title="Click to copy"></div>
-        <button class="ghost" id="capcopy" disabled>Copy</button>
+        <button class="ghost" id="capgo" disabled>✦ Text art</button>
+        <pre id="capout" title="Click to copy"></pre>
+        <div style="display:flex;flex-direction:column;gap:6px"><button class="ghost" id="capcopy" disabled>Copy</button><div id="caplen"></div></div>
       </div>
       <details id="capset">
         <summary>CAPTION AI · KEY</summary>
@@ -147,7 +149,7 @@
           <label>API key<input id="aikey" type="password" placeholder="paste your key" autocomplete="off" spellcheck="false"></label>
           <label>Model<input id="aimodel" type="text" placeholder="auto (newest Flash)" spellcheck="false"></label>
         </div>
-        <div class="hint">The key is saved only in this browser and sent only to the provider you pick. The caption is written from the frame in the preview.</div>
+        <div class="hint">The key is saved only in this browser and sent only to the provider you pick. The text art is made from the frame in the preview and trimmed to fit X's 280-character limit (X counts many symbols as 2).</div>
       </details>
     </div>
     <div id="results"></div>
