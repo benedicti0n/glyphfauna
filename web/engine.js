@@ -91,7 +91,7 @@ export function averageColor(frames, thresh) {
   for (let k = 0; k < frames.length; k += step) {
     const f = frames[k];
     for (let y = 0; y < f.ch; y++) for (let x = 0; x < f.cw; x++) {
-      const L = f.lum[Math.min(f.h - 1, y * 2) * f.w + Math.min(f.w - 1, x * 2)];
+      const L = f.lum[Math.min(f.h - 1, y * 2) * f.w + Math.min(f.w - 1, x * 2)] / 255;
       if (L <= thresh) continue;
       const p = (y * f.cw + x) * 4, cr = f.rgb[p], cg = f.rgb[p + 1], cb = f.rgb[p + 2];
       const mxc = Math.max(cr, cg, cb), mnc = Math.min(cr, cg, cb);
@@ -192,10 +192,10 @@ export function gauss(src, W, H, sigma) {
 /** frames: array of {lum: Float32Array, w, h}; returns subject helper bound to a canvas size */
 export function measureSubject(frames, thresh) {
   const { w, h } = frames[0];
-  const acc = new Float32Array(w * h);
+  const acc = new Uint8Array(w * h), t8 = thresh * 255;
   for (const f of frames) for (let i = 0; i < acc.length; i++) if (f.lum[i] > acc[i]) acc[i] = f.lum[i];
   const xs = [], ys = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (acc[y * w + x] > thresh) { xs.push(x); ys.push(y); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (acc[y * w + x] > t8) { xs.push(x); ys.push(y); }
   if (!xs.length) return { cx: w / 2, cy: h / 2, bw: w / 2, bh: h / 2 };
   const pct = (arr, p) => { const s = Float64Array.from(arr).sort(); return s[Math.min(s.length - 1, Math.floor((p / 100) * (s.length - 1)))]; };
   const x0 = pct(xs, 1), x1 = pct(xs, 99), y0 = pct(ys, 1), y1 = pct(ys, 99);
@@ -208,25 +208,31 @@ export class Sequence {
     this.W = opts.canvas[0]; this.H = opts.canvas[1];
     this.interp = opts.interp;
     this.count = frames.length * this.interp;
-    const m = measureSubject(frames, opts.threshold[0]);
-    // "original" format: the whole source frame fills the canvas exactly, as it was framed
-    const scale = opts.fitSource ? this.W / frames[0].w : Math.min((this.W * opts.fill) / m.bw, (this.H * 0.8) / m.bh);
-    this.scale = scale;
-    this.dw = frames[0].w * scale; this.dh = frames[0].h * scale;
-    this.ox = opts.fitSource ? 0 : this.W * opts.center[0] - m.cx * scale;
-    this.oy = opts.fitSource ? 0 : this.H * opts.center[1] - m.cy * scale;
-    if (opts.fitSource) { this.dw = this.W; this.dh = this.H; }
+    const fx = opts.fixed;   // placement precomputed on the main thread (used by render workers)
+    if (fx) {
+      Object.assign(this, { scale: fx.scale, dw: fx.dw, dh: fx.dh, ox: fx.ox, oy: fx.oy });
+    } else {
+      const m = measureSubject(frames, opts.threshold[0]);
+      // "original" format: the whole source frame fills the canvas exactly, as it was framed
+      const scale = opts.fitSource ? this.W / frames[0].w : Math.min((this.W * opts.fill) / m.bw, (this.H * 0.8) / m.bh);
+      this.scale = scale;
+      this.dw = frames[0].w * scale; this.dh = frames[0].h * scale;
+      this.ox = opts.fitSource ? 0 : this.W * opts.center[0] - m.cx * scale;
+      this.oy = opts.fitSource ? 0 : this.H * opts.center[1] - m.cy * scale;
+      if (opts.fitSource) { this.dw = this.W; this.dh = this.H; }
+    }
     this.fps = Math.round((1000 / frameMs) * this.interp * 100) / 100;
     const { w, h } = frames[0];
     this.srcCanvas = makeCanvas(w, h);
     this.placeCanvas = makeCanvas(this.W, this.H);
     this.original = !!opts.original && !!frames[0].rgb;
     if (this.original) {
-      this.avg = averageColor(frames, opts.threshold[0]);
+      this.avg = fx && fx.avg ? fx.avg : averageColor(frames, opts.threshold[0]);
       this.rgbCanvas = makeCanvas(frames[0].cw, frames[0].ch);
       this.colorCanvas = makeCanvas(this.W, this.H);
     }
   }
+  placement() { return { scale: this.scale, dw: this.dw, dh: this.dh, ox: this.ox, oy: this.oy, avg: this.avg || null }; }
   shape(i) {
     const { frames, interp, W, H, o } = this;
     const n = frames.length;
@@ -237,7 +243,7 @@ export class Sequence {
     const sctx = this.srcCanvas.getContext("2d");
     const id = sctx.createImageData(w, h);
     for (let p = 0; p < w * h; p++) {
-      const v = Math.round((a.lum[p] * (1 - f) + b.lum[p] * f) * 255);
+      const v = Math.round(a.lum[p] * (1 - f) + b.lum[p] * f);
       id.data[p * 4] = id.data[p * 4 + 1] = id.data[p * 4 + 2] = v; id.data[p * 4 + 3] = 255;
     }
     sctx.putImageData(id, 0, 0);

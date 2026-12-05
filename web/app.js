@@ -74,10 +74,11 @@ try {
 
 // ---------------------------------------------------------------- loading
 function lumFromRGBA(data, w, h) {
-  const L = new Float32Array(w * h);
+  // brightness as 8-bit (0-255): a quarter of the memory of floats, same precision as the source
+  const L = new Uint8Array(w * h);
   for (let p = 0; p < w * h; p++) {
-    const r = data[p * 4] / 255, g = data[p * 4 + 1] / 255, b = data[p * 4 + 2] / 255;
-    L[p] = Math.max(r, g, b) * 0.6 + ((r + g + b) / 3) * 0.4;
+    const r = data[p * 4], g = data[p * 4 + 1], b = data[p * 4 + 2];
+    L[p] = Math.round(Math.max(r, g, b) * 0.6 + ((r + g + b) / 3) * 0.4);
   }
   return L;
 }
@@ -200,6 +201,73 @@ async function pickCodec(W, H, fps) {
   return null;
 }
 
+// ---------------------------------------------------------------- parallel rendering (Web Workers)
+function workerCount(bytesPerCopy, shared) {
+  const cores = navigator.hardwareConcurrency || 4;
+  let n = Math.max(1, Math.min(8, cores - 1));
+  if (!shared) n = Math.max(1, Math.min(n, Math.floor((600 * 2 ** 20) / Math.max(1, bytesPerCopy))));  // cap copied memory
+  return n;
+}
+
+/** Render frames 0..N-1 on several workers; onFrame(i, ImageData) is awaited strictly in order. */
+async function renderParallel(opts, theme, seed, N, onFrame) {
+  const fr = state.frames, n = fr.length, { w, h, cw, ch } = fr[0];
+  const shared = typeof SharedArrayBuffer !== "undefined" && self.crossOriginIsolated;
+  const Buf = shared ? SharedArrayBuffer : ArrayBuffer;
+  const lumBuf = new Buf(n * w * h), lum = new Uint8Array(lumBuf);
+  fr.forEach((f, k) => lum.set(f.lum, k * w * h));
+  let rgbBuf = null;
+  if (opts.original) {
+    rgbBuf = new Buf(n * cw * ch * 4);
+    const rgb = new Uint8ClampedArray(rgbBuf);
+    fr.forEach((f, k) => rgb.set(f.rgb, k * cw * ch * 4));
+  }
+  const count = workerCount(lumBuf.byteLength + (rgbBuf ? rgbBuf.byteLength : 0), shared);
+  const workers = Array.from({ length: count }, () => new Worker(new URL("./worker.js", import.meta.url), { type: "module" }));
+  const kill = () => workers.forEach((wk) => wk.terminate());
+  try {
+    // init all workers (each builds the same layout from the same seed, so output is identical to single-threaded)
+    await Promise.all(workers.map((wk) => new Promise((res, rej) => {
+      const to = setTimeout(() => rej(new Error("render worker didn't start")), 20000);
+      wk.onmessage = (e) => { if (e.data.type === "ready") { clearTimeout(to); res(); } else if (e.data.type === "error") { clearTimeout(to); rej(new Error(e.data.message)); } };
+      wk.onerror = (e) => { clearTimeout(to); rej(new Error(e.message || "render worker failed")); };
+      wk.postMessage({ type: "init", n, w, h, cw, ch, lumBuf, rgbBuf, frameMs: state.frameMs, opts, theme, seed });
+    })));
+    status(`Rendering on ${count} cores…`);
+    await new Promise((resolve, reject) => {
+      let nextDispatch = 0, nextEmit = 0, emitting = false;
+      const results = new Map(), idle = [...workers], maxAhead = count * 2;
+      const pump = () => {
+        while (idle.length && nextDispatch < N && nextDispatch - nextEmit < maxAhead) idle.pop().postMessage({ type: "frame", i: nextDispatch++ });
+      };
+      const emit = async () => {
+        if (emitting) return;
+        emitting = true;
+        try {
+          while (results.has(nextEmit)) {
+            const img = results.get(nextEmit); results.delete(nextEmit);
+            await onFrame(nextEmit, img, count);
+            nextEmit++;
+            pump();
+          }
+          if (nextEmit === N) resolve();
+        } catch (err) { reject(err); return; } finally { emitting = false; }
+        if (results.has(nextEmit)) emit();
+      };
+      for (const wk of workers) {
+        wk.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === "frame") { results.set(m.i, new ImageData(new Uint8ClampedArray(m.buf), m.w, m.h)); idle.push(wk); pump(); emit(); }
+          else if (m.type === "error") reject(new Error(m.message));
+        };
+        wk.onerror = (e) => reject(new Error(e.message || "render worker failed"));
+      }
+      pump();
+    });
+  } finally { kill(); }
+  return count;
+}
+
 async function renderLoop() {
   if (!state.frames || state.busy) return;
   state.busy = true; $("render").disabled = true;
@@ -227,8 +295,8 @@ async function renderLoop() {
     view.width = W; view.height = H;
     const gifFrames = [];
     const t0 = performance.now();
-    for (let i = 0; i < N; i++) {
-      const img = r.frame(i);
+    let cores = 1;
+    const onFrame = async (i, img, c) => {
       fctx.putImageData(img, 0, 0);
       vctx.putImageData(img, 0, 0);
       if (enc) {
@@ -241,8 +309,24 @@ async function renderLoop() {
       gctx.drawImage(full, 0, 0, gw, gh);
       gifFrames.push(gctx.getImageData(0, 0, gw, gh).data);
       const el = (performance.now() - t0) / 1000, eta = (el / (i + 1)) * (N - i - 1);
-      progress((i + 1) / N, `Rendering frame ${i + 1}/${N} · ${Math.round(eta)} s left`);
-      await new Promise((res) => setTimeout(res, 0));
+      progress((i + 1) / N, `Rendering frame ${i + 1}/${N} · ${c > 1 ? `${c} cores · ` : ""}${Math.round(eta)} s left`);
+    };
+    // workers only pay off with 3+ cores (one stays free for encoding and the page)
+    const parallelOK = typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined" && (navigator.hardwareConcurrency || 4) >= 3;
+    let done = false;
+    if (parallelOK) {
+      try { cores = await renderParallel(state.seq.o ? { ...state.seq.o, fixed: state.seq.placement() } : null, theme, parseInt(seed) || 1, N, onFrame); done = true; }
+      catch (err) {
+        if (gifFrames.length) throw err;   // frames were already encoded: don't mix in a second pass
+        console.warn("parallel render failed, falling back to one core:", err);
+      }
+    }
+    if (!done) {
+      cores = 1;
+      for (let i = 0; i < N; i++) {
+        await onFrame(i, r.frame(i), 1);
+        await new Promise((res) => setTimeout(res, 0));
+      }
     }
     const out = [];
     if (enc) {
@@ -262,12 +346,12 @@ async function renderLoop() {
     gifFrames.forEach((px, i) => gif.writeFrame(applyPalette(px, palette), gw, gh, i === 0 ? { palette, delay, repeat: 0 } : { palette, delay }));
     gif.finish();
     out.push({ name: `${base}.gif`, blob: new Blob([gif.bytes()], { type: "image/gif" }) });
-    showResults(out, (performance.now() - t0) / 1000, !!enc);
+    showResults(out, (performance.now() - t0) / 1000, !!enc, cores);
   } catch (e) { status("⚠ " + e.message); console.error(e); }
   finally { state.busy = false; $("render").disabled = false; }
 }
 
-function showResults(files, secs, hasMp4) {
+function showResults(files, secs, hasMp4, cores = 1) {
   const box = $("results");
   box.innerHTML = "";
   for (const f of files) {
@@ -283,7 +367,7 @@ function showResults(files, secs, hasMp4) {
     a.textContent = `⬇ ${f.name} · ${mb.toFixed(1)} MB` + (f.name.endsWith(".gif") && mb > 15 ? "  (over X's 15 MB GIF limit: lower GIF width)" : "");
     box.appendChild(a);
   }
-  status(`Done in ${Math.round(secs)} s.` + (hasMp4 ? " Post the MP4 on X: it loops like a GIF and looks sharper." : " This browser can't encode MP4 (try Chrome or Edge), so you got the GIF only."));
+  status(`Done in ${Math.round(secs)} s${cores > 1 ? ` on ${cores} cores` : ""}.` + (hasMp4 ? " Post the MP4 on X: it loops like a GIF and looks sharper." : " This browser can't encode MP4 (try Chrome or Edge), so you got the GIF only."));
 }
 
 // ---------------------------------------------------------------- ui helpers

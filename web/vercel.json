@@ -1,6 +1,10 @@
 {
   "cleanUrls": true,
   "headers": [
+    { "source": "/(.*)", "headers": [
+      { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+      { "key": "Cross-Origin-Embedder-Policy", "value": "require-corp" }
+    ] },
     { "source": "/(.*)\\.(js|mjs|html)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] },
     { "source": "/", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] },
     { "source": "/(.*)\\.(woff2|png)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=86400" }] }
